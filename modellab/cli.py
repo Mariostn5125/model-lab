@@ -4,9 +4,12 @@ import argparse
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
+import json
 
 from modellab.benchmark import DEFAULT_CONTEXTS, SpeedConfig, SpeedEndpoint, prompt_cache_policy, run_speed
 from modellab.engines import Support
+from modellab.engines import LlamaCppAdapter, IkLlamaCppAdapter, ServerSettings, ServerError
+from modellab.runner import _atomic_json
 from modellab.engines.openai import DEFAULT_CAPABILITIES
 from modellab.engines.openai import OpenAIAdapter
 from modellab.suites import run_suite
@@ -149,9 +152,10 @@ def _print_fit(report: FitReport) -> None:
 
 
 def _speed_arguments(parser: argparse.ArgumentParser) -> None:
+    _managed_arguments(parser)
     parser.add_argument("--base-url", help="Runtime endpoint, e.g. http://example.com; otherwise MODELLAB_OPENAI_BASE_URL.")
     parser.add_argument("--api-key", help="Runtime key; otherwise MODELLAB_OPENAI_API_KEY. Never persisted.")
-    parser.add_argument("--model", required=True, help="Runtime model alias; never persisted.")
+    parser.add_argument("--model", required=True, help="Runtime alias for openai, local model path for managed engines; never persisted.")
     parser.add_argument("--engine-style", choices=("openai", "llamacpp"), default="openai",
                         help="llamacpp explicitly disables prompt caching; all speed samples use distinct prompts.")
     parser.add_argument("--model-context-limit", required=True, type=_bytes, help="Caller-asserted total input + output limit.")
@@ -174,9 +178,14 @@ def _speed(args: argparse.Namespace) -> int:
                          mtp_modes=tuple(args.mtp), output_tokens=args.output_tokens, warmups=args.warmups,
                          repeats=args.repeats, seed=args.seed, stream=not args.non_streaming)
     capabilities = replace(DEFAULT_CAPABILITIES, usage_counts=Support.SUPPORTED if args.stream_usage else Support.UNKNOWN)
-    with SpeedEndpoint(args.base_url, args.api_key, capabilities=capabilities, seed=config.seed,
-                       timeout_seconds=args.timeout, max_request_bytes=8 * 1024 * 1024, engine_style=args.engine_style) as adapter:
-        run = run_speed(adapter, args.model, config, tokenizer=adapter.tokenize, runs_directory=args.runs_dir)
+    managed = _managed_adapter(args, config)
+    with (managed if managed is not None else SpeedEndpoint(
+            args.base_url, args.api_key, capabilities=capabilities, seed=config.seed,
+            timeout_seconds=args.timeout, max_request_bytes=8 * 1024 * 1024, engine_style=args.engine_style)) as adapter:
+        run = run_speed(adapter, managed.model_id if managed is not None else args.model, config,
+                        tokenizer=adapter.tokenize, runs_directory=args.runs_dir)
+        if managed is not None:
+            _record_engine(run.directory, managed)
     print(f"{run.id}: {run.status}; {len(run.results)} cells; runs directory contains manifest.json and results.json")
     print(f"Prompt cache policy: {prompt_cache_policy(adapter)}.")
     for cell in run.results:
@@ -185,9 +194,10 @@ def _speed(args: argparse.Namespace) -> int:
 
 
 def _suite_arguments(parser: argparse.ArgumentParser) -> None:
+    _managed_arguments(parser)
     parser.add_argument("--base-url", help="Runtime endpoint; otherwise MODELLAB_OPENAI_BASE_URL.")
     parser.add_argument("--api-key", help="Runtime key; otherwise MODELLAB_OPENAI_API_KEY. Never persisted.")
-    parser.add_argument("--model", required=True, help="Runtime model alias; never persisted.")
+    parser.add_argument("--model", required=True, help="Runtime alias for openai, local model path for managed engines; never persisted.")
     parser.add_argument("--cases", type=Path, help="Runtime JSON cases; defaults to the built-in synthetic suite.")
     parser.add_argument("--output-tokens", type=_bytes, default=256)
     parser.add_argument("--timeout", type=float, default=30)
@@ -196,13 +206,64 @@ def _suite_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _suite(args: argparse.Namespace) -> int:
-    with OpenAIAdapter(args.base_url, args.api_key, timeout_seconds=args.timeout) as adapter:
-        run = run_suite(adapter, args.model, args.suite, cases_path=args.cases,
+    managed = _managed_adapter(args)
+    with (managed if managed is not None else OpenAIAdapter(args.base_url, args.api_key, timeout_seconds=args.timeout)) as adapter:
+        run = run_suite(adapter, managed.model_id if managed is not None else args.model, args.suite, cases_path=args.cases,
                         runs_directory=args.runs_dir, output_tokens=args.output_tokens)
+        if managed is not None:
+            root = args.runs_dir or Path(__file__).resolve().parents[1] / "runs"
+            _record_engine(root / run.id, managed)
     metrics = run.result.metrics
     print(f"{run.id}: {run.status}; pass rate={metrics['pass_rate'].value}; "
           f"evaluated={run.result.sample_count}; invalid={metrics['invalid_outputs'].value}")
     return 0 if run.status == "complete" else 3
+
+
+def _managed_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--engine", choices=("openai", "llamacpp", "ik_llamacpp"), default="openai",
+                        help="Managed engines interpret --model as a local GGUF path; openai uses a runtime model alias.")
+    parser.add_argument("--binary", type=Path, help="Explicit local executable server binary.")
+    parser.add_argument("--server-context", type=_bytes, help="Server context allocation; speed defaults to largest supported cell plus output.")
+    parser.add_argument("--n-gpu-layers", type=int)
+    parser.add_argument("--tensor-split", nargs="+", type=float)
+    parser.add_argument("--expert-offload", default="none", help="none, all, or inclusive N-M; requires advertised CPU MoE/override flags.")
+    parser.add_argument("--kv-type", choices=("f16", "q8_0", "q4_0"))
+    parser.add_argument("--kv-value-type", choices=("f16", "q8_0", "q4_0"))
+    parser.add_argument("--flash-attn", choices=("on", "off", "auto"))
+    parser.add_argument("--speculative-tokens", type=_bytes, default=4)
+    parser.add_argument("--ready-timeout", type=float, default=120)
+    parser.add_argument("--probe-timeout", type=float, default=5)
+
+
+def _managed_adapter(args: argparse.Namespace, config: SpeedConfig | None = None):
+    if args.engine == "openai":
+        if (any(value is not None for value in (args.binary, args.server_context, args.n_gpu_layers, args.tensor_split,
+                                               args.kv_type, args.kv_value_type, args.flash_attn))
+                or args.expert_offload != "none" or args.speculative_tokens != 4
+                or args.ready_timeout != 120 or args.probe_timeout != 5):
+            raise ValueError("managed options require a managed engine")
+        return None
+    if args.binary is None or args.base_url is not None or args.api_key not in (None, ""):
+        raise ValueError("managed engines require binary and local model paths, without endpoint credentials")
+    needed = max((value + config.output_tokens for value in config.contexts
+                  if value + config.output_tokens <= config.model_context_limit), default=1) if config else args.output_tokens
+    context = args.server_context if args.server_context is not None else needed if config else max(4096, needed)
+    if context < needed:
+        raise ValueError("server context must cover requested input and output")
+    settings = ServerSettings(context_size=context, n_gpu_layers=args.n_gpu_layers, tensor_split=tuple(args.tensor_split or ()),
+                              expert_offload=args.expert_offload, key_cache_type=args.kv_type,
+                              value_cache_type=args.kv_value_type, flash_attention=args.flash_attn,
+                              speculative_tokens=args.speculative_tokens, seed=config.seed if config else 0)
+    cls = LlamaCppAdapter if args.engine == "llamacpp" else IkLlamaCppAdapter
+    return cls(args.binary, Path(args.model), settings=settings, ready_timeout=args.ready_timeout,
+               probe_timeout=args.probe_timeout, request_timeout=args.timeout, stream_usage=getattr(args, "stream_usage", False))
+
+
+def _record_engine(directory: Path, adapter: LlamaCppAdapter) -> None:
+    path = directory / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["engine"] = adapter.provenance()
+    _atomic_json(path, manifest)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -230,6 +291,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "run":
         try:
             return _speed(args) if args.suite == "speed" else _suite(args)
+        except ServerError as error:
+            parser.error(str(error))
         except (OSError, ValueError):
             parser.error("invalid run settings, cases or unavailable results directory; no private data logged")
     if args.command == "fit":

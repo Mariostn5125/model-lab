@@ -260,7 +260,63 @@
   Required domain context/cache/MTP fields are explicitly labeled placeholders
   or uncontrolled in engine options. Full private-run replay and isolation remain
   milestone 13/16 work; this delivery adds only the requested aggregate suites.
-- Verified `./check.sh`: 213 tests discovered, 176 passed and 37 explicitly
+- Milestone 11 implementation: added separate `LlamaCppAdapter` and
+  `IkLlamaCppAdapter` classes, with shared managed-process lifecycle and explicit
+  per-family option tables. Both probe the supplied executable with `--version`
+  and `--help`, hash its bytes with SHA-256, and check the digest again before
+  launch. Probe output is bounded and stays in memory. Only recognized numeric
+  version/build and hexadecimal revision fields enter provenance; other version
+  formats remain unrecognized rather than copying arbitrary output.
+- Server launch uses argument arrays with `shell=False`, an explicit model path,
+  configured context, a neutral model alias, and a free loopback port bound to
+  `127.0.0.1`. GPU-layer count, tensor fractions, independent K/V cache types,
+  flash attention and expert offload are passed only using advertised spellings.
+  All-expert placement uses `--cpu-moe` where present, otherwise an explicit routed
+  GGUF expert regex through `--override-tensor`/`-ot`; inclusive layer ranges
+  require tensor overrides. Router/shared-expert tensors are not selected by
+  that regex. Unknown formats/flags or requested modes fail explicitly.
+- llama.cpp flash-attention rules accept advertised on/off/auto values;
+  ik_llama.cpp has a separate unary `-fa`/`--flash-attn` rule and requires an
+  advertised `--no-flash-attn` to request off. It never silently uses upstream
+  value-taking syntax. Native MTP is supported only when help advertises both
+  `none` and `mtp` for `--spec-type` plus the family's known draft-count flag.
+  llama.cpp accepts `--spec-draft-n-max` or `--draft-max`; ik uses its own
+  `--draft-max` rule. Other speculation dialects, external draft models and
+  undocumented flags remain unsupported until explicit rules are added.
+- Readiness polls `/health` for HTTP 200 with a configured startup deadline and
+  a bounded status-line reader. Each probe uses an absolute deadline, including
+  trickling responses; nonzero exit, timeout, unavailable ports and launch failures have
+  sanitized error codes. Once ready, the adapter reuses `SpeedEndpoint` and the
+  existing OpenAI-compatible parsing/tokenization, with prompt caching disabled.
+  Process-level MTP settings are applied before removing them from HTTP requests;
+  a speed matrix mode change restarts the server during preflight, outside timed
+  generation. Explicit request cache types must match launch configuration.
+  Help determines launch-control support; phase timings/usage remain unknown
+  unless observed or explicitly declared, and tool calls require advertised
+  Jinja support. Model/template compatibility is still a runtime concern.
+- Owned processes run in separate sessions, with stdin and server output sent
+  to the null device and an allowlisted child environment. API credentials and
+  implicit server-option environment overrides are excluded. Completion, startup
+  failure, KeyboardInterrupt and managed-context SIGTERM terminate and reap the
+  process; a bounded grace period escalates to kill. POSIX session descendants
+  are also terminated, and the previous SIGTERM handler is restored on close.
+  Close is idempotent. Cleanup/probe errors never contain raw command arrays,
+  model paths, server bodies or binary logs.
+- All three run commands now accept `--engine openai|llamacpp|ik_llamacpp`.
+  Managed engines require `--binary <local-executable>` and interpret `--model`
+  as a local model path. Options include `--server-context`, `--n-gpu-layers`,
+  `--tensor-split`, `--expert-offload none|all|N-M`, `--kv-type`,
+  `--kv-value-type`, `--flash-attn`, `--speculative-tokens`, `--probe-timeout`
+  and `--ready-timeout`. Managed mode rejects endpoint URLs/credentials; endpoint
+  mode rejects managed launch options. Speed context defaults to the largest
+  supported input-plus-output cell; suite context defaults to at least 4,096.
+  Final complete/partial CLI manifests record binary SHA-256, parsed version,
+  revision, family, sanitized launch settings/capabilities, launch count and MTP
+  modes used. Paths, loopback addresses and raw argv are omitted. Model artifact
+  identity, dynamic libraries and real hardware calibration remain unverified.
+  No shared base/domain/runner changes were needed; Python API callers can obtain
+  the same allowlisted engine data with `adapter.provenance()`.
+- Verified `./check.sh`: 231 tests discovered, 190 passed and 41 explicitly
   skipped because this execution environment prohibits loopback socket creation
   (`PermissionError`). Syntax compilation passes. New speed tests cover all six
   context/MTP cells with fake adapters/tokenizers, a fake clock, output reserve,
@@ -270,14 +326,19 @@
   New checks verify per-sample prompt prefixes/token counts, cache flag and final
   manifest policy, all built-in cases, exact known suite scores, malformed JSON,
   missing/wrong calls, schema violations, unsupported keywords, numeric/case-fold
-  rules, privacy canaries and interrupted aggregate writes. Eleven speed/suite
+  rules, privacy canaries and interrupted aggregate writes. Fourteen new managed
+  tests run real synthetic executable probes/child processes, with mocked health
+  or HTTP transport where needed. They verify argument arrays, separate dialects,
+  hashes/version fields, help-gated capabilities, probe timeout/output bounds,
+  early exit, readiness timeout/trickling responses, cancellation, kill escalation, reaping and CLI
+  manifest provenance. Four new managed HTTP tests plus eleven speed/suite
   HTTP tests join the 26 existing loopback tests; they are skipped
   only when socket creation is forbidden. The endpoint cases also exist as
   threaded `http.server` integration tests and run when loopback is permitted.
   They cover streaming/non-streaming, phase timings present/absent, missing/zero
   usage, fragmented tools, timeouts, HTTP 500, malformed JSON, unsupported
   controls, bounds and synthetic privacy canaries. Actual HTTP integration is
-  **not verified here**; milestones 10, 14 and 15 acceptance remain pending that check.
+  **not verified here**; milestones 10, 11, 14 and 15 acceptance remain pending that check.
   The existing 104 tests pass, including hand-computed mixed-type
   weights (K-quants and BF16), shared/unshared ties, split GGUF inventories,
   Qwen3-MoE geometry, exact KV cache types/mixed types, GQA/MQA, window reclamation,
@@ -287,7 +348,7 @@
   cover tensor conservation, uneven GPU placement, host offload peaks, MTP
   on/off/unloading, exact and one-byte-over budgets, incomplete verdicts, and
   generated-GGUF CLI runs through both entry points.
-  Domain records and fit/scout/report behavior remain unchanged by milestone 15.
+  Domain records and fit/scout/report behavior remain unchanged by milestone 11.
   No new dependencies were added or installed; no downloads were performed.
 
 ## Next
@@ -298,11 +359,11 @@
   review. Add explicit rules and synthetic fixtures
   before supporting more architectures, storage types or MTP layouts.
 - Run `./check.sh` where loopback sockets are permitted and require no skipped
-  endpoint cases to finish milestones 10, 14 and 15 acceptance. No external server or network
+  endpoint cases to finish milestones 10, 11, 14 and 15 acceptance. No external server or network
   access is needed; the integration server binds only to loopback with synthetic
   data, as explicitly requested for this milestone.
-- Implement binary/fork adapters, the full reproducible/private-data runner,
-  coding/writing suites, cached scouting and reports following milestones 11–13
+- Implement the V100 fork adapters, the full reproducible/private-data runner,
+  coding/writing suites, cached scouting and reports following milestones 12–13
   and 16–18. `fit`, synthetic `run speed`, `run tools` and `run reasoning` are
   available; scout/report still fail explicitly. Speed remains synthetic-only;
   tool/reasoning cases can be supplied at runtime with aggregate-only output.
@@ -310,7 +371,7 @@
 
 ## Blocked
 
-Milestones 10, 14 and 15 HTTP integration verification is blocked by this environment's
+Milestones 10, 11, 14 and 15 HTTP integration verification is blocked by this environment's
 socket restriction; the tests report explicit skips rather than claiming HTTP
 coverage from in-memory tests. Later work needs reviewed public size references
 and hardware calibration; coding evaluation requires an isolation backend.
