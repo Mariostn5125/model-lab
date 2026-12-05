@@ -32,7 +32,7 @@ class CliSmokeTest(unittest.TestCase):
                             capture_output=True, text=True, check=False,
                         )
                         self.assertEqual(result.returncode, 2)
-                        self.assertIn("required" if command == "fit" else "not implemented yet", result.stderr)
+                        self.assertIn("required" if command in ("fit", "run") else "not implemented yet", result.stderr)
             for args in ([], ["unknown"], ["fit", "--unknown"]):
                 with self.subTest(entry=entry, args=args, mode="invalid"):
                     result = subprocess.run(

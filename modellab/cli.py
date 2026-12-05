@@ -3,7 +3,12 @@
 import argparse
 from collections.abc import Sequence
 from dataclasses import replace
+from pathlib import Path
 
+from modellab.benchmark import DEFAULT_CONTEXTS, SpeedConfig, SpeedEndpoint
+from modellab.engines import Support
+from modellab.engines.openai import DEFAULT_CAPABILITIES
+from modellab.runner import run_speed
 from modellab.config import load_profile
 from modellab.domain import ValidationError
 from modellab.fit import MAX_BYTES
@@ -142,8 +147,42 @@ def _print_fit(report: FitReport) -> None:
         print(f"Assumption: {assumption}")
 
 
+def _speed_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--base-url", help="Runtime endpoint, e.g. http://example.com; otherwise MODELLAB_OPENAI_BASE_URL.")
+    parser.add_argument("--api-key", help="Runtime key; otherwise MODELLAB_OPENAI_API_KEY. Never persisted.")
+    parser.add_argument("--model", required=True, help="Runtime model alias; never persisted.")
+    parser.add_argument("--model-context-limit", required=True, type=_bytes, help="Caller-asserted total input + output limit.")
+    parser.add_argument("--contexts", nargs="+", type=_bytes, default=list(DEFAULT_CONTEXTS), help="Input-token targets.")
+    parser.add_argument("--output-tokens", type=_bytes, default=128)
+    parser.add_argument("--warmups", type=_bytes, default=1)
+    parser.add_argument("--repeats", type=_bytes, default=3)
+    parser.add_argument("--seed", type=_bytes, default=0)
+    parser.add_argument("--mtp", nargs="+", choices=("on", "off", "uncontrolled"), default=["off", "on"],
+                        help="Generic endpoints reject on/off control. uncontrolled measures the server default, labeled explicitly.")
+    parser.add_argument("--non-streaming", action="store_true")
+    parser.add_argument("--stream-usage", action="store_true", help="Declare endpoint support for stream_options.include_usage.")
+    parser.add_argument("--timeout", type=float, default=30, help="Per socket-operation timeout in seconds.")
+    parser.add_argument("--runs-dir", type=Path, help="Results directory inside this workspace (default: runs/).")
+    parser.epilog = "Caching is uncontrolled and labeled. Exit codes: 0 complete, 2 invalid settings, 3 partial/unsupported."
+
+
+def _speed(args: argparse.Namespace) -> int:
+    config = SpeedConfig(model_context_limit=args.model_context_limit, contexts=tuple(args.contexts),
+                         mtp_modes=tuple(args.mtp), output_tokens=args.output_tokens, warmups=args.warmups,
+                         repeats=args.repeats, seed=args.seed, stream=not args.non_streaming)
+    capabilities = replace(DEFAULT_CAPABILITIES, usage_counts=Support.SUPPORTED if args.stream_usage else Support.UNKNOWN)
+    with SpeedEndpoint(args.base_url, args.api_key, capabilities=capabilities, seed=config.seed,
+                       timeout_seconds=args.timeout, max_request_bytes=8 * 1024 * 1024) as adapter:
+        run = run_speed(adapter, args.model, config, tokenizer=adapter.tokenize, runs_directory=args.runs_dir)
+    print(f"{run.id}: {run.status}; {len(run.results)} cells; runs directory contains manifest.json and results.json")
+    print("Prompt caching: uncontrolled; the server may reuse prefixes.")
+    for cell in run.results:
+        print(f"{cell.case_group_id}: {cell.status.value}; samples={cell.sample_count}; reason={cell.reason_code or 'none'}")
+    return 0 if run.status == "complete" else 3
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """Dispatch offline fit; other subcommands remain explicit stubs."""
+    """Dispatch offline fit and synthetic endpoint speed runs."""
     parser = argparse.ArgumentParser(
         prog="modellab", description="A test bench for local language models."
     )
@@ -157,7 +196,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         command = commands.add_parser(name, help=description, description=description)
         if name == "fit":
             _fit_arguments(command)
+        elif name == "run":
+            suites = command.add_subparsers(dest="suite", required=True)
+            speed = suites.add_parser("speed", help="Run a synthetic speed matrix against an explicit endpoint.")
+            _speed_arguments(speed)
     args = parser.parse_args(argv)
+    if args.command == "run":
+        try:
+            return _speed(args)
+        except (OSError, ValueError):
+            parser.error("invalid speed settings or unavailable results directory; no runtime connection details logged")
     if args.command == "fit":
         try:
             report = _fit(args)

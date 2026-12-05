@@ -1,8 +1,8 @@
 """urllib adapter for one OpenAI-compatible chat-completions endpoint.
 
 Example runtime base URL: http://example.com (a trailing /v1 is also accepted).
-Arguments override MODELLAB_OPENAI_BASE_URL / MODELLAB_OPENAI_API_KEY, with
-OPENAI_BASE_URL / OPENAI_API_KEY as fallbacks. An empty key explicitly disables
+Arguments override MODELLAB_OPENAI_BASE_URL / MODELLAB_OPENAI_API_KEY only.
+Global OpenAI environment variables are ignored. An empty key explicitly disables
 environment credentials. No keys, URLs, response bodies or exception text are
 logged or persisted. Generated text/tool data are returned only in memory.
 
@@ -278,8 +278,8 @@ class OpenAIAdapter(EngineAdapter):
                  capabilities: Capabilities = DEFAULT_CAPABILITIES, timeout_seconds: float = 30.0,
                  max_response_bytes: int = 8 * 1024 * 1024, max_event_bytes: int = 1024 * 1024,
                  max_request_bytes: int = 1024 * 1024) -> None:
-        base_url = base_url if base_url is not None else os.environ.get("MODELLAB_OPENAI_BASE_URL", os.environ.get("OPENAI_BASE_URL"))
-        api_key = api_key if api_key is not None else os.environ.get("MODELLAB_OPENAI_API_KEY", os.environ.get("OPENAI_API_KEY", ""))
+        base_url = base_url if base_url is not None else os.environ.get("MODELLAB_OPENAI_BASE_URL")
+        api_key = api_key if api_key is not None else os.environ.get("MODELLAB_OPENAI_API_KEY", "")
         try:
             if not isinstance(base_url, str) or any(ord(char) <= 32 or ord(char) == 127 for char in base_url):
                 raise ValueError

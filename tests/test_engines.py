@@ -514,6 +514,27 @@ class MemoryTransportTests(EndpointCases, unittest.TestCase):
 
 
 class ContractTests(unittest.TestCase):
+    def test_global_openai_environment_is_ignored(self) -> None:
+        with patch.dict(os.environ, {"OPENAI_BASE_URL": "http://example.com/global", "OPENAI_API_KEY": CANARY}, clear=True):
+            with self.assertRaises(ValueError):
+                OpenAIAdapter()
+            with OpenAIAdapter("http://example.com/explicit") as client:
+                request = client._request("/models")
+                self.assertEqual(request.full_url, "http://example.com/explicit/v1/models")
+                self.assertIsNone(request.get_header("Authorization"))
+
+    def test_namespaced_environment_and_explicit_arguments_win(self) -> None:
+        with patch.dict(os.environ, {"OPENAI_BASE_URL": "http://example.com/global", "OPENAI_API_KEY": "synthetic-global",
+                                     "MODELLAB_OPENAI_BASE_URL": "http://example.com/scoped",
+                                     "MODELLAB_OPENAI_API_KEY": "synthetic-scoped"}, clear=True):
+            with OpenAIAdapter() as client:
+                request = client._request("/models")
+                self.assertEqual(request.full_url, "http://example.com/scoped/v1/models")
+                self.assertEqual(request.get_header("Authorization"), "Bearer synthetic-scoped")
+            with OpenAIAdapter("http://example.com/explicit", "") as client:
+                self.assertEqual(client._request("/models").full_url, "http://example.com/explicit/v1/models")
+                self.assertIsNone(client._request("/models").get_header("Authorization"))
+
     def test_interface_is_abstract_and_declarations_are_explicit(self) -> None:
         with self.assertRaises(TypeError):
             EngineAdapter()

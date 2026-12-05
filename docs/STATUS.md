@@ -121,9 +121,11 @@
   reasons. Preflight checks requirements and model availability; unsupported or
   unknown required features fail before generation. Generic endpoint MTP/cache
   controls are explicitly unsupported, including requests to disable MTP.
-- Added the standard-library `OpenAIAdapter`: runtime arguments or
-  `MODELLAB_OPENAI_BASE_URL`/`MODELLAB_OPENAI_API_KEY` environment settings, with
-  `OPENAI_BASE_URL`/`OPENAI_API_KEY` fallbacks. An empty key disables environment
+- Added the standard-library `OpenAIAdapter`: runtime arguments or only
+  `MODELLAB_OPENAI_BASE_URL`/`MODELLAB_OPENAI_API_KEY` environment settings.
+  Removed the global `OPENAI_BASE_URL`/`OPENAI_API_KEY` fallbacks; regression
+  tests prove a global URL cannot configure the adapter and a global key cannot
+  accompany an explicit endpoint. An empty key disables environment
   credentials. The base URL accepts an optional `/v1` suffix; examples use
   `http://example.com`. It uses `/v1/models` and `/v1/chat/completions`, supports
   bounded JSON and SSE responses, merges tool-call fragments and parses usage.
@@ -143,15 +145,77 @@
   and the `metrics()` allowlist. No URLs, credentials, raw error bodies or raw
   exception messages enter normalized diagnostics. Aggregation/persistence and
   private-run destination validation remain runner responsibilities.
-- Verified `./check.sh`: 160 tests discovered, 134 passed and 26 explicitly
+- Milestone 14 implementation: added `benchmark.py` with the default 8,192 /
+  65,536 / 262,144 input-token matrix and explicit MTP off/on modes. Contexts,
+  output cap, warmups, repeat count, prompt seed and streaming are configurable;
+  concurrency is fixed at one and temperature at zero. Each cell reserves input
+  plus output tokens against a required caller-asserted model context limit.
+  Excess contexts are unsupported before any probe or generation. MTP settings
+  pass through the adapter contract: the generic endpoint rejects both on and
+  off, rather than silently running a different mode. Optional `uncontrolled`
+  mode measures the server default and is labeled separately in cell IDs and
+  engine options. Prompt caching is always labeled uncontrolled/may reuse prefixes.
+- Synthetic prompts use a versioned seeded word generator and bounded prefix
+  search with a tokenizer callback. Exact length requires a tokenizer equality
+  check, never character-count estimation. `SpeedEndpoint` uses the configured
+  server's `/tokenize`; optional `/apply-template` includes chat-template tokens
+  in verification. Content-only tokenization, unavailable/invalid tokenizers and
+  unsuccessful exact-length searches remain explicitly unverified. Usage counts
+  cross-check verified input lengths and output reserve. Generation requests
+  send a fixed `seed`, with server compliance labeled unverified. `max_tokens`
+  reserves/caps the fixed output length; known shorter/longer outputs fail that
+  measurement, while missing usage leaves output length unverified.
+- Added per-cell median and max-minus-min spread, separate per-metric sample
+  counts, successful measurement count, failure count and warmup failure count.
+  Warmups never enter measured samples, latency or throughput aggregates.
+  Prefill/decode rates use only their own server token counts and nanosecond
+  durations. Missing/zero phase durations leave rates null. Client end-to-end,
+  first-output and stream-event durations remain distinct; output/end-to-end
+  throughput requires actual output usage. Phase counts/times are also retained
+  as aggregates. Nanosecond/count medians round half up to integer units.
+  Failed/unsupported domain Results have null metric values; failure totals are
+  additionally retained in engine options so they survive that schema rule.
+- Added a minimal synthetic-only `runner.py`: neutral generated run IDs,
+  allowlisted manifest settings/capabilities and domain `Result` records under
+  `runs/<run-id>/manifest.json` and `results.json`. Each file is written through
+  a temporary file, fsync and atomic replacement. Measured repeats checkpoint
+  aggregates, preserving the last durable results on interruption/write failure;
+  failures or unsupported cells produce a partial run. Files are individually
+  atomic, not a multi-file transaction; a process kill may leave a running
+  manifest and valid result checkpoints. Model aliases, endpoint addresses,
+  keys, raw prompts/responses and raw exceptions are never persisted.
+- Added `modellab run speed --model <runtime-alias> --model-context-limit N
+  [--base-url http://example.com] [--contexts 8192 65536 262144]
+  [--output-tokens 128] [--warmups 1] [--repeats 3] [--seed 0]
+  [--mtp off on] [--non-streaming] [--stream-usage] [--timeout 30]
+  [--runs-dir <workspace-path>]`. `--mtp uncontrolled` explicitly enables
+  measurements on a generic endpoint without pretending to control MTP.
+  `--stream-usage` declares support for `stream_options.include_usage`.
+  Credentials use the scoped environment or explicit `--api-key` argument.
+  Exit codes: 0 complete, 2 invalid settings/storage setup, 3 partial/unsupported.
+  The speed-specific endpoint wrapper lives in `benchmark.py`; the only changes
+  to `engines/openai.py` remove the environment fallbacks and update its docstring.
+- Domain records are unchanged. Their required cache-type enum fields have no
+  unknown member: speed results use schema placeholders marked explicitly by
+  `engine_options.cache_types=uncontrolled_schema_placeholders`. They do not
+  assert f16 engine cache settings. For uncontrolled MTP, the required boolean
+  is likewise qualified by `engine_options.mtp_mode=uncontrolled`. Full engine,
+  artifact, tokenizer and hardware identities remain unverified; this minimal
+  manifest does not claim milestone 13's full reproducibility/private-data runner.
+- Verified `./check.sh`: 189 tests discovered, 159 passed and 30 explicitly
   skipped because this execution environment prohibits loopback socket creation
-  (`PermissionError`). Syntax compilation passes. The 30 new tests that ran use
-  in-memory transport or contract checks; the same endpoint cases also exist as
+  (`PermissionError`). Syntax compilation passes. New speed tests cover all six
+  context/MTP cells with fake adapters/tokenizers, a fake clock, output reserve,
+  medians/spread, warmup exclusion, missing metrics, Result round trips, canaries,
+  partial results and atomic checkpoint failures. In-memory transport tests
+  exercise the CLI, endpoint tokenization and all three uncontrolled contexts.
+  Four new speed HTTP tests join the 26 existing loopback tests; they are skipped
+  only when socket creation is forbidden. The endpoint cases also exist as
   threaded `http.server` integration tests and run when loopback is permitted.
   They cover streaming/non-streaming, phase timings present/absent, missing/zero
   usage, fragmented tools, timeouts, HTTP 500, malformed JSON, unsupported
   controls, bounds and synthetic privacy canaries. Actual HTTP integration is
-  **not verified here**; milestone 10 acceptance remains pending that check.
+  **not verified here**; milestones 10 and 14 acceptance remain pending that check.
   The existing 104 tests pass, including hand-computed mixed-type
   weights (K-quants and BF16), shared/unshared ties, split GGUF inventories,
   Qwen3-MoE geometry, exact KV cache types/mixed types, GQA/MQA, window reclamation,
@@ -161,7 +225,7 @@
   cover tensor conservation, uneven GPU placement, host offload peaks, MTP
   on/off/unloading, exact and one-byte-over budgets, incomplete verdicts, and
   generated-GGUF CLI runs through both entry points.
-  Domain records and CLI behavior remain unchanged by milestone 10.
+  Domain records and fit/scout/report behavior remain unchanged by milestone 14.
   No new dependencies were added or installed; no downloads were performed.
 
 ## Next
@@ -172,17 +236,18 @@
   review. Add explicit rules and synthetic fixtures
   before supporting more architectures, storage types or MTP layouts.
 - Run `./check.sh` where loopback sockets are permitted and require no skipped
-  endpoint cases to finish milestone 10 acceptance. No external server or network
+  endpoint cases to finish milestones 10 and 14 acceptance. No external server or network
   access is needed; the integration server binds only to loopback with synthetic
   data, as explicitly requested for this milestone.
-- Implement binary/fork adapters, reproducible evaluation, cached scouting and
-  reports following milestones 11–18. `fit` is available; scout/run/report still fail
-  explicitly after parsing and do not perform discovery, evaluation or reporting.
+- Implement binary/fork adapters, the full reproducible/private-data runner,
+  task suites, cached scouting and reports following milestones 11–13 and 15–18.
+  `fit` and synthetic `run speed` are available; scout/report still fail
+  explicitly, and private evaluation input is not accepted by the speed runner.
 - Add reviewed published-size golden records before claiming validated fit math.
 
 ## Blocked
 
-Milestone 10 HTTP integration verification is blocked by this environment's
+Milestones 10 and 14 HTTP integration verification is blocked by this environment's
 socket restriction; the tests report explicit skips rather than claiming HTTP
 coverage from in-memory tests. Later work needs reviewed public size references
 and hardware calibration; coding evaluation requires an isolation backend.
