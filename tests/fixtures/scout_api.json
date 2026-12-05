@@ -1,0 +1,33 @@
+{
+  "models_first": [
+    {"id": "synthetic-org/small", "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "private": false},
+    {"id": "synthetic-org/private", "private": true}
+  ],
+  "models_second": [
+    {"id": "synthetic-org/other", "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+  ],
+  "small_files": [
+    {"type": "file", "path": "small-Q4_K_M.gguf", "size": 1536},
+    {"type": "file", "path": "guide.md", "size": 128}
+  ],
+  "other_files": [
+    {"type": "directory", "path": "quantizations"},
+    {"type": "file", "path": "other-F16.gguf", "size": 10000000},
+    {"type": "file", "path": "other-Q8_0-00001-of-00002.gguf", "size": 20},
+    {"type": "file", "path": "unknown.gguf"}
+  ],
+  "repository": {
+    "full_name": "synthetic-org/synthetic-engine",
+    "default_branch": "main",
+    "stargazers_count": 12,
+    "archived": false,
+    "pushed_at": "2025-01-02T03:04:05Z"
+  },
+  "release_first": [
+    {"tag_name": "v1.2.0", "target_commitish": "main", "published_at": "2025-01-03T03:04:05Z"}
+  ],
+  "release_second": [
+    {"tag_name": "v1.1.0", "prerelease": true},
+    {"tag_name": "v1.0.0", "draft": true}
+  ]
+}

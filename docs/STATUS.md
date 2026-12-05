@@ -458,6 +458,31 @@
 - Made all synthetic endpoint addresses explicit and annotated the required
   private range and address fixtures for the privacy gate.
 
+- Coding and writing now run through `modellab run coding` and
+  `modellab run writing`. They share the run journal, atomic aggregate files,
+  retry lineage, private-case path and endpoint checks, group suppression,
+  and scratch cleanup used by the earlier suites. Writing accepts explicit
+  baseline and judge endpoints, aliases, and artifact digests. Both aliases
+  default to the candidate alias, which records `self_judged`. Every separate
+  endpoint in a private run must satisfy the same destination policy.
+- Milestone 17 adds `modellab scout --profile PROFILE` with Hugging Face model
+  and GGUF listings and GitHub engine repository and release metadata. Search,
+  fork repositories, and API roots are configurable. Only the scoped HF and
+  GitHub environment tokens are used. The cache defaults to the user cache
+  directory outside the checkout, keys entries without credentials, and
+  supports TTL, conditional revalidation, bounded pagination and retries, and
+  offline reads with cache age and staleness.
+- Scout returns a ranked table or JSON. File sizes provide a storage lower
+  bound when tensor metadata is unavailable. Opt-in GGUF header requests are
+  bounded to a 2 MiB range and the parser consumes only the header and tensor
+  directory. The profile screen excludes confirmed weight and known KV
+  overages under GPU-only placement. Candidate runtime fit remains unknown
+  while engine overhead and exact placement are unverified. Multi-GPU
+  screening uses the combined budget only as an exclusion condition.
+- `./check.sh` passed with 288 tests discovered, 244 passed and 44 skipped.
+  The skips cover loopback HTTP and live bubblewrap testing in this environment.
+  The synthetic scout transport, cache, CLI, and private-run checks passed.
+
 ## Next
 
 - Implement published-size validation (milestone 7). Milestones 2–6, 8 and 9
@@ -469,16 +494,14 @@
   endpoint cases to finish milestones 10, 11, 12, 14 and 15 acceptance. No external server or network
   access is needed; the integration server binds only to loopback with synthetic
   data, as explicitly requested for this milestone.
-- Connect the coding and writing Python entry points to the shared run CLI
-  and artifact journal in a separate integration change. Implement cached
-  scouting and report rendering in milestones 17 and 18.
+- Implement Markdown and CSV report rendering in milestone 18.
 - Add reviewed published-size golden records before claiming validated fit math.
 
 ## Blocked
 
-Milestones 10, 11, 12, 14 and 15 HTTP integration verification is blocked by this environment's
-socket restriction; the tests report explicit skips rather than claiming HTTP
-coverage from in-memory tests. Later work needs reviewed public size references
+Socket restrictions block loopback HTTP integration verification for milestones
+10, 11, 12, 14, 15 and 17. In-memory transport tests and synthetic API fixtures
+run in this environment. Later work needs reviewed public size references
 and hardware calibration. Bubblewrap is installed here, but the environment
 denies the socket needed to initialize its isolated network namespace. The live
 executor tests are skipped until that namespace is usable. The fail-closed

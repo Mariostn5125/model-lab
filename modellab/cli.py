@@ -2,22 +2,29 @@
 
 import argparse
 from collections.abc import Sequence
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import replace
+import json
+import os
 from pathlib import Path
+import sys
 
+from modellab import privacy
+from modellab.cache import MetadataCache, ScoutError
+from modellab.scout import DEFAULT_ENGINE_REPOS, GITHUB_BASE, HF_BASE, scout
 from modellab.benchmark import DEFAULT_CONTEXTS, SpeedConfig, SpeedEndpoint, prompt_cache_policy, run_speed
-from modellab.engines import Support
+from modellab.engines import EngineAdapter, Support
 from modellab.engines import LlamaCppAdapter, IkLlamaCppAdapter, ServerSettings, ServerError
 from modellab.engines import StrataAdapter, OneCatVLLMAdapter, VLLMSettings
 from modellab.engines.strata import load_fork_config
 from modellab.privacy import DEFAULT_MIN_COUNT, private_endpoint_policy
-from modellab.runner import ArtifactDigests
+from modellab.runner import ArtifactDigests, RunJournal, _atomic_json
 from modellab.engines.openai import DEFAULT_CAPABILITIES
 from modellab.engines.openai import OpenAIAdapter
-from modellab.suites import run_suite
+from modellab.suites import SuiteRun, coding, run_suite, writing
+from modellab.suites.schema import read_json_document
 from modellab.config import load_profile
-from modellab.domain import HardwareProfile, ValidationError
+from modellab.domain import CacheType, ExperimentSettings, HardwareProfile, Metric, Result, ResultStatus, ValidationError
 from modellab.fit import MAX_BYTES
 from modellab.metadata import UnresolvedMetadata, load_gguf, normalize_gguf
 from modellab.placement import (
@@ -34,6 +41,59 @@ def _bytes(value: str) -> int:
     if not 0 <= number <= MAX_BYTES:
         raise argparse.ArgumentTypeError("integer must be between 0 and 2^63-1")
     return number
+
+
+def _scout_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--profile", required=True, help="Hardware TOML profile used to screen candidates.")
+    parser.add_argument("--query", "--search", default="", help="Hugging Face model search text.")
+    parser.add_argument("--hf-base-url", help="Hugging Face API root. Overrides MODELLAB_HF_BASE_URL.")
+    parser.add_argument("--github-base-url", help="GitHub API root. Overrides MODELLAB_GITHUB_BASE_URL.")
+    parser.add_argument("--engine-repo", action="append", metavar="OWNER/REPO",
+                        help="Engine repository to check. Repeat to replace the default list.")
+    parser.add_argument("--cache-dir", type=Path, help="Cache directory outside the checkout.")
+    parser.add_argument("--ttl", type=_bytes, default=3600, help="Cache lifetime in seconds (default: 3600).")
+    parser.add_argument("--timeout", type=float, default=15, help="Socket-operation timeout in seconds.")
+    parser.add_argument("--max-pages", type=_bytes, default=3, help="Maximum pages per collection (1–20).")
+    parser.add_argument("--limit", type=_bytes, default=20, help="Maximum Hugging Face model hits (1–100).")
+    parser.add_argument("--context", type=_bytes, default=4096, help="Context used for KV screening when known.")
+    parser.add_argument("--offline", action="store_true", help="Use cached metadata only, including stale entries.")
+    parser.add_argument("--read-headers", action="store_true", help="Allow bounded GGUF header range requests.")
+    parser.add_argument("--json", action="store_true", help="Emit structured scouting metadata and results.")
+
+
+def _scout(args: argparse.Namespace) -> int:
+    hf_token = os.environ.get("MODELLAB_HF_TOKEN", "")
+    github_token = os.environ.get("MODELLAB_GITHUB_TOKEN", "")
+    profile = load_profile(args.profile)
+    cache = MetadataCache(args.cache_dir, ttl=args.ttl, offline=args.offline, timeout=args.timeout,
+                          secrets=(hf_token, github_token))
+    report = scout(cache, profile, query=args.query, hf_token=hf_token, github_token=github_token,
+                   hf_base=args.hf_base_url or os.environ.get("MODELLAB_HF_BASE_URL", HF_BASE),
+                   github_base=args.github_base_url or os.environ.get("MODELLAB_GITHUB_BASE_URL", GITHUB_BASE),
+                   engine_repos=tuple(args.engine_repo) if args.engine_repo is not None else DEFAULT_ENGINE_REPOS,
+                   max_pages=args.max_pages, limit=args.limit, context=args.context, read_headers=args.read_headers)
+    encoded = json.dumps(report.to_dict(), sort_keys=True, indent=2, allow_nan=False, ensure_ascii=False)
+    cache.reject_credentials(encoded)
+    if args.json:
+        print(encoded)
+    else:
+        print(f"Profile {report.profile_id!r} | context {report.context_tokens} | excluded {report.excluded_over_budget}")
+        print("Rank  Model / GGUF  Quant  File lower bound (B)  Weights (B)  Fit  Cache")
+        for index, row in enumerate(report.candidates, 1):
+            files = row.files[0] if len(row.files) == 1 else f"{row.files[0]} (+{len(row.files) - 1} shards)"
+            age = f"{row.cache_age_seconds}s" + (" stale" if row.stale else "")
+            print(f"{index}  {row.model} / {files}  {row.quantization or 'unknown'}  "
+                  f"{row.file_size_lower_bound_bytes if row.file_size_lower_bound_bytes is not None else '-'}  "
+                  f"{row.weights_bytes if row.weights_bytes is not None else '-'}  {row.fit} ({row.assessment})  {age}")
+        for engine in report.engines:
+            release = engine.releases[0]["tag"] if engine.releases else "unavailable"
+            age = f"{engine.cache_age_seconds}s" + (" stale" if engine.stale else "")
+            print(f"Engine {engine.repository} | release {release} | cache {age}")
+        for issue in report.issues:
+            print(f"{issue['source']} {issue['code']}")
+        if report.truncated:
+            print("Discovery stopped at a configured collection limit.")
+    return 3 if report.issues else 0
 
 
 def _fit_arguments(parser: argparse.ArgumentParser) -> None:
@@ -198,7 +258,7 @@ def _speed(args: argparse.Namespace) -> int:
     return 0 if run.status == "complete" else 3
 
 
-def _suite_arguments(parser: argparse.ArgumentParser) -> None:
+def _suite_arguments(parser: argparse.ArgumentParser, suite: str) -> None:
     _managed_arguments(parser)
     parser.add_argument("--base-url", help="Runtime endpoint. Private cases require a permitted literal IP URL or a managed engine.")
     parser.add_argument("--api-key", help="Runtime key. Synthetic runs can also use MODELLAB_OPENAI_API_KEY.")
@@ -211,10 +271,155 @@ def _suite_arguments(parser: argparse.ArgumentParser) -> None:
                         help="Allow a literal IP endpoint in this private or loopback CIDR. Repeat to add networks.")
     parser.add_argument("--min-count", type=_bytes, default=DEFAULT_MIN_COUNT,
                         help="Minimum evaluated cases for publishing a private aggregate (default: 5).")
-    parser.add_argument("--output-tokens", type=_bytes, default=256)
+    parser.add_argument("--output-tokens", type=_bytes, default={"coding": 1024, "writing": 512}.get(suite, 256))
     parser.add_argument("--timeout", type=float, default=30)
     parser.add_argument("--runs-dir", type=Path, help="Aggregate results directory inside this workspace.")
-    parser.epilog = "No tools are executed. Only suite aggregates are saved; no prompts, responses or case identifiers."
+    if suite == "writing":
+        parser.add_argument("--seed", type=_bytes, default=0, help="Seed for blind presentation order.")
+        for role in ("judge", "baseline"):
+            parser.add_argument(f"--{role}-model", help=f"Runtime {role} alias. Defaults to the candidate model.")
+            parser.add_argument(f"--{role}-base-url", help=f"Explicit separate OpenAI-compatible {role} endpoint.")
+            parser.add_argument(f"--{role}-api-key", help=f"Explicit runtime key for the separate {role} endpoint.")
+            parser.add_argument(f"--{role}-sha256", help=f"Known SHA-256 of the {role} model artifact.")
+    parser.epilog = "Only suite aggregates are saved."
+
+
+class _TaskJournal(RunJournal):
+    """Use the shared task manifest and lifecycle with a versioned result schema."""
+
+    def __init__(self, adapter: EngineAdapter, args: argparse.Namespace, *, artifacts: ArtifactDigests,
+                 profile: HardwareProfile | None, source: str, experiment: dict[str, object]) -> None:
+        self._task = args.suite
+        self._experiment = experiment
+        # The shared journal initializes its task manifest through the tools
+        # route. Install the evaluator's schema before retry matching or writes.
+        super().__init__(adapter, "tools", runs_directory=args.runs_dir, retry_of=args.retry_of,
+                         artifacts=artifacts, output_tokens=args.output_tokens, profile=profile, source=source,
+                         min_count=args.min_count if args.private_cases is not None else None)
+        self._configure()
+
+    def _configure(self) -> None:
+        self.suite = self._task
+        self.manifest["suite"] = self.suite + "-v1"
+        self.manifest["settings"] = {**self.manifest["settings"], **self._experiment}
+        self.manifest["normalization_contract"] = ("python-call-tests-v1" if self.suite == "coding"
+                                                  else writing.TEMPLATE_VERSION)
+
+    def _retry_group(self, root: Path, attempt: str) -> str:
+        # Retry matching compares evaluator-specific settings as well.
+        self._configure()
+        return super()._retry_group(root, attempt)
+
+    def checkpoint_summary(self, args: argparse.Namespace, summary: coding.CodingResult | writing.WritingResult) -> None:
+        result = _task_result(self, args, summary)
+        _atomic_json(self.directory / "results.json", [result.to_dict()])
+        self.results = {result.id: result}
+
+    def _finish(self, reason: str | None) -> None:
+        if reason == "incomplete_suite" and any(result.reason_code == "isolation_unavailable"
+                                               for result in self.results.values()):
+            reason = "isolation_unavailable"
+        super()._finish(reason)
+
+
+_WRITING_METRICS = {
+    "wins": "count", "ties": "count", "losses": "count", "abstentions": "count", "invalid_verdicts": "count",
+    "generation_failures": "count", "order_comparisons": "count", "win_rate": "fraction", "tie_rate": "fraction",
+    "loss_rate": "fraction", "order_bias": "fraction",
+}
+_CODING_METRICS = {"passed_count": "count", "failed_count": "count", "timeout_count": "count"}
+_TASK_CODES = {"isolation_unavailable", "interrupted", "incomplete_suite"}
+
+
+def _task_result(journal: _TaskJournal, args: argparse.Namespace,
+                 summary: coding.CodingResult | writing.WritingResult) -> Result:
+    public = summary.to_dict()
+    options = {"suite": args.suite + "-v1", "context_tokens": "unmeasured_schema_placeholder",
+               "cache_types": "uncontrolled_schema_placeholders", "mtp_mode": "uncontrolled"}
+    if isinstance(summary, writing.WritingResult):
+        units = _WRITING_METRICS
+        samples = (summary.wins + summary.ties + summary.losses + summary.abstentions + summary.invalid_verdicts) // 2
+        options["judge_mode"] = "self_judged" if summary.judge_mode == "self_judged" else "separate_judge"
+    else:
+        units = _CODING_METRICS
+        samples = (summary.passed or 0) + (summary.failed or 0) + (summary.timeouts or 0)
+    suppressed = args.private_cases is not None and samples < args.min_count and summary.status != ResultStatus.UNSUPPORTED
+    metrics = {} if suppressed else {name: Metric(unit=unit, value=privacy.number(public[name]), uncertainty=None)
+                                    for name, unit in units.items()}
+    reason = summary.reason_code if summary.reason_code in _TASK_CODES or summary.reason_code is None else "runner_error"
+    settings = ExperimentSettings(context_tokens=1, output_tokens=args.output_tokens, concurrency=1,
+                                  key_cache_type=CacheType.F16, value_cache_type=CacheType.F16, mtp_enabled=False,
+                                  engine_options=options)
+    return Result(schema_version=1, id=journal.id + "-aggregate", run_id=journal.id, case_group_id=args.suite + "-aggregate",
+                  settings=settings, status=summary.status, sample_count=0 if suppressed else samples, metrics=metrics, fit=None,
+                  reason_code="group_suppressed" if suppressed else reason)
+
+
+def _writing_services(args: argparse.Namespace, adapter: EngineAdapter, model: str,
+                      stack: ExitStack) -> tuple[dict[str, object], dict[str, object]]:
+    if not 0 <= args.seed <= 2**32 - 1:
+        raise ValueError("invalid writing seed")
+    config: dict[str, object] = {"seed": args.seed}
+    experiment: dict[str, object] = {
+        "seed": args.seed, "rubric": writing.RUBRIC_VERSION, "judge_template": writing.TEMPLATE_VERSION,
+        "judge_temperature": writing.TEMPERATURE, "judge_max_tokens": writing.JUDGE_MAX_TOKENS, "judgments_per_pair": 2,
+    }
+    for role in ("judge", "baseline"):
+        endpoint = getattr(args, role + "_base_url")
+        key = getattr(args, role + "_api_key")
+        alias = getattr(args, role + "_model")
+        digest = getattr(args, role + "_sha256")
+        if ((key is not None and endpoint is None) or (alias is not None and not alias.strip())
+                or (digest is not None and privacy.digest(digest) is None)):
+            raise ValueError("invalid writing service settings")
+        if endpoint is not None and args.private_cases is not None:
+            privacy.local_endpoint(endpoint)
+        client = (stack.enter_context(OpenAIAdapter(endpoint, key or "", timeout_seconds=args.timeout))
+                  if endpoint is not None else adapter)
+        config.update({role + "_adapter": client, role + "_model": alias or model, role + "_sha256": digest})
+        experiment[role + "_adapter"] = "separate_endpoint" if endpoint is not None else "candidate_endpoint"
+        experiment[role + "_sha256"] = privacy.digest(digest)
+    experiment["judge_mode"] = "self_judged" if config["judge_model"] == model else "separate_judge"
+    return config, experiment
+
+
+def _extended_suite(args: argparse.Namespace, adapter: EngineAdapter, model: str, *,
+                    artifacts: ArtifactDigests, profile: HardwareProfile | None) -> SuiteRun:
+    if not 1 <= args.output_tokens <= 65536 or args.min_count < 1:
+        raise ValueError("invalid suite settings")
+    private = args.private_cases is not None
+    builtin = privacy.WORKSPACE / "suites" / "data" / f"{args.suite}.json"
+    path = privacy.case_path(args.private_cases or args.cases or builtin, private=private)
+    scratch = privacy.scratch_path(args.scratch_dir) if private else None
+    with ExitStack() as stack:
+        if args.suite == "writing":
+            config, experiment = _writing_services(args, adapter, model, stack)
+            evaluator = writing.run_writing
+            load = writing.load_cases
+        else:
+            config, experiment = {}, {"isolation_backend": "bubblewrap"}
+            evaluator = coding.run_coding
+            load = coding.load_cases
+        document, dataset_sha256 = read_json_document(path)
+        cases = load(document)
+        source = "private" if private else "synthetic_file" if args.cases is not None else "synthetic_builtin"
+        if source == "synthetic_builtin":
+            experiment["suite_cases_sha256"] = dataset_sha256
+        replay = stack.enter_context(privacy.scratch_replay(scratch)) if scratch is not None else None
+        journal = _TaskJournal(adapter, args, artifacts=artifacts, profile=profile, source=source, experiment=experiment)
+
+        def work() -> str | None:
+            if replay is not None:
+                json.dump({"schema_version": 1, "attempt_id": journal.id, "dataset_sha256": dataset_sha256,
+                           "cases_path": str(path)}, replay)
+                replay.flush()
+            summary = evaluator(adapter, model, cases=cases, output_tokens=args.output_tokens, **config)
+            journal.checkpoint_summary(args, summary)
+            return "incomplete_suite" if summary.reason_code == "isolation_unavailable" else summary.reason_code
+
+        journal.execute(work)
+        return SuiteRun(journal.id, journal.status, next(iter(journal.results.values()), None), journal.directory,
+                        journal.v100_preflight)
 
 
 def _suite(args: argparse.Namespace) -> int:
@@ -231,12 +436,22 @@ def _suite(args: argparse.Namespace) -> int:
         managed = _managed_adapter(args, profile=profile)
         key = "" if private and args.api_key is None else args.api_key
         with (managed if managed is not None else OpenAIAdapter(args.base_url, key, timeout_seconds=args.timeout)) as adapter:
-            run = run_suite(adapter, managed.model_id if managed is not None else args.model, args.suite, cases_path=args.cases,
-                            private_cases=args.private_cases, scratch_dir=args.scratch_dir, private_base_url=args.base_url,
-                            min_count=args.min_count, runs_directory=args.runs_dir, output_tokens=args.output_tokens,
-                            artifacts=artifacts, retry_of=args.retry_of, profile=profile)
+            model = managed.model_id if managed is not None else args.model
+            if args.suite in ("coding", "writing"):
+                run = _extended_suite(args, adapter, model, artifacts=artifacts, profile=profile)
+            else:
+                run = run_suite(adapter, model, args.suite, cases_path=args.cases, private_cases=args.private_cases,
+                                scratch_dir=args.scratch_dir, private_base_url=args.base_url, min_count=args.min_count,
+                                runs_directory=args.runs_dir, output_tokens=args.output_tokens, artifacts=artifacts,
+                                retry_of=args.retry_of, profile=profile)
     _print_v100_preflight(run.v100_preflight)
-    if run.result is None or not run.result.metrics:
+    if args.suite in ("coding", "writing") and run.result is not None:
+        result = run.result
+        details = [result.settings.engine_options.get("judge_mode"), result.reason_code]
+        if result.metrics and result.status != ResultStatus.UNSUPPORTED:
+            details.extend(f"{name}={metric.value}" for name, metric in result.metrics.items())
+        print(f"{run.id}: {result.status.value}; " + "; ".join(detail for detail in details if detail))
+    elif run.result is None or not run.result.metrics:
         print(f"{run.id}: {run.status}; aggregate unavailable")
     else:
         metrics = run.result.metrics
@@ -324,7 +539,7 @@ def _print_v100_preflight(check: dict[str, object] | None) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Dispatch offline fit and synthetic endpoint speed runs."""
+    """Dispatch model discovery, fit estimates and evaluation runs."""
     parser = argparse.ArgumentParser(
         prog="modellab", description="A test bench for local language models."
     )
@@ -338,12 +553,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         command = commands.add_parser(name, help=description, description=description)
         if name == "fit":
             _fit_arguments(command)
+        elif name == "scout":
+            _scout_arguments(command)
         elif name == "run":
             suites = command.add_subparsers(dest="suite", required=True)
             speed = suites.add_parser("speed", help="Run a synthetic speed matrix against an explicit endpoint.")
             _speed_arguments(speed)
-            for name in ("tools", "reasoning"):
-                _suite_arguments(suites.add_parser(name, help=f"Evaluate the {name} suite and save aggregates only."))
+            for name in ("tools", "reasoning", "coding", "writing"):
+                suite = suites.add_parser(name, help=f"Evaluate the {name} suite and save aggregates only.")
+                _suite_arguments(suite, name)
     args = parser.parse_args(argv)
     if args.command == "run":
         try:
@@ -355,6 +573,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error(str(error))
         except (OSError, ValueError):
             parser.error("invalid run settings, cases or unavailable results directory; no private data logged")
+    if args.command == "scout":
+        try:
+            return _scout(args)
+        except KeyboardInterrupt:
+            return 3
+        except ScoutError as error:
+            if str(error).startswith("invalid_") or str(error) == "cache_directory_must_be_outside_checkout":
+                parser.error(str(error))
+            print(f"Scout unavailable ({error}).", file=sys.stderr)
+            return 3
+        except (OSError, ValueError):
+            parser.error("invalid scouting settings, profile or cache")
     if args.command == "fit":
         try:
             report = _fit(args)
