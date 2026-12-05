@@ -12,18 +12,46 @@ import json
 import random
 from statistics import median
 from time import perf_counter_ns
+from typing import TYPE_CHECKING
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 from modellab.domain import CacheType, ExperimentSettings, Metric, Result, ResultStatus
 from modellab.engines import (
-    EngineAdapter, ErrorCode, GenerationRequest, GenerationResponse, Message,
+    EngineAdapter, ErrorCode, GenerationRequest, GenerationResponse, Message, Support,
 )
 from modellab.engines.openai import OpenAIAdapter, _Fault
 
+if TYPE_CHECKING:
+    from modellab.runner import SpeedRun
+
 
 DEFAULT_CONTEXTS = (8192, 65536, 262144)
-GENERATOR_VERSION = "synthetic-words-v1"
+GENERATOR_VERSION = "synthetic-words-v2-distinct-prefix"
+
+
+def prompt_cache_policy(adapter: EngineAdapter, *, distinct_prompts: bool = True) -> str:
+    if getattr(adapter.capabilities, "disable_prompt_cache", Support.UNKNOWN) == Support.SUPPORTED:
+        return "disabled"
+    return "distinct_prompts" if distinct_prompts else "uncontrolled"
+
+
+def run_speed(adapter: EngineAdapter, model: str, config: "SpeedConfig", **kwargs: object) -> "SpeedRun":
+    """Finalize benchmark-specific provenance around the minimal shared runner.
+
+    The shared runner checkpoints data and interruption status. Its provisional
+    running manifest is conservative about caching; this entry point atomically
+    records the actual benchmark policy on complete or partial return.
+    """
+    from modellab.runner import _atomic_json, run_speed as execute
+
+    run = execute(adapter, model, config, **kwargs)
+    path = run.directory / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["prompt_cache"] = prompt_cache_policy(adapter)
+    manifest["prompt_variation"] = "distinct_leading_words_per_cell_and_sample"
+    _atomic_json(path, manifest)
+    return run
 
 
 @dataclass(frozen=True)
@@ -71,7 +99,7 @@ class SyntheticPrompt:
     reason: str
 
 
-def synthetic_prompt(target: int, seed: int, tokenizer: Tokenizer | None) -> SyntheticPrompt:
+def synthetic_prompt(target: int, seed: int, tokenizer: Tokenizer | None, *, sample_index: int = 0) -> SyntheticPrompt:
     """Search bounded word prefixes and verify equality, never infer token counts.
 
     Search assumes approximately monotonic prefix counts only to find candidates.
@@ -80,8 +108,20 @@ def synthetic_prompt(target: int, seed: int, tokenizer: Tokenizer | None) -> Syn
     """
     if type(target) is not int or not 1 <= target <= 1048576:
         raise ValueError("invalid synthetic input length")
-    rng = random.Random(seed)
+    if type(sample_index) is not int or sample_index < 0:
+        raise ValueError("sample index must be nonnegative")
+    # A unique leading word changes before the body, even for one-word prompts.
+    # Little-endian letters vary immediately across adjacent samples. No claim
+    # is made that the server's common chat-template prefix cannot be cached.
+    number, letters = sample_index, []
+    while True:
+        letters.append(chr(ord("a") + number % 26))
+        number = number // 26 - 1
+        if number < 0:
+            break
+    rng = random.Random((seed << 32) + sample_index)
     words = [rng.choice(("red", "blue", "green", "gold")) for _ in range(min(target * 2 + 64, 1400000))]
+    words[0] = "".join(letters)
     candidate = " ".join(words[:target])
     if tokenizer is None:
         return SyntheticPrompt(candidate, False, "tokenizer_unavailable")
@@ -118,7 +158,7 @@ class SpeedEndpoint(OpenAIAdapter):
     """Speed-specific seed option and optional llama.cpp tokenization probes.
 
     Seed is sent to chat completions, but server compliance remains unverified.
-    Cache policy stays uncontrolled; no unsupported cache flag is substituted.
+    Explicit llamacpp engine style disables prompt caching in the parent adapter.
     All probes use the exact configured endpoint and never follow redirects.
     """
 
@@ -201,7 +241,7 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
     options = {
         "input_tokens_requested": str(input_tokens), "mtp_mode": mtp_mode,
         "input_length_verification": "not_checked", "output_length_verification": "not_checked",
-        "prompt_cache": "uncontrolled_may_reuse_prefix", "seed": str(config.seed),
+        "prompt_cache": prompt_cache_policy(adapter), "seed": str(config.seed),
         "generation_seed": "requested_server_compliance_unverified" if isinstance(adapter, SpeedEndpoint) else "adapter_uncontrolled",
         "socket_timeout_seconds": str(adapter._timeout) if isinstance(adapter, SpeedEndpoint) else "adapter_defined",
         "temperature": "0",
@@ -242,13 +282,18 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
         if preflight.unsupported_features:
             reason += "_" + "_".join(feature.value for feature in preflight.unsupported_features)
         return result(ResultStatus.UNSUPPORTED if preflight.error == ErrorCode.UNSUPPORTED_FEATURE else ResultStatus.FAILED, reason)
-    prompt = synthetic_prompt(input_tokens, config.seed, tokenizer)
-    options["input_length_verification"] = prompt.reason
-    request = GenerationRequest(model=model, messages=(Message("user", prompt.text),), stream=config.stream,
-                                max_tokens=config.output_tokens, temperature=0, mtp_enabled=request.mtp_enabled)
     output_verified = True
+    verification_reasons: set[str] = set()
+    cell_index = config.contexts.index(input_tokens) * len(config.mtp_modes) + config.mtp_modes.index(mtp_mode)
     for index in range(config.warmups + config.repeats):
         warmup = index < config.warmups
+        prompt = synthetic_prompt(input_tokens, config.seed, tokenizer,
+                                  sample_index=cell_index * (config.warmups + config.repeats) + index)
+        verification_reasons.add(prompt.reason)
+        options["input_length_verification"] = (prompt.reason if len(verification_reasons) == 1
+                                                 else "mixed_verification")
+        request = GenerationRequest(model=model, messages=(Message("user", prompt.text),), stream=config.stream,
+                                    max_tokens=config.output_tokens, temperature=0, mtp_enabled=request.mtp_enabled)
         start = clock()
         try:
             response = adapter.generate(request)

@@ -17,7 +17,7 @@ from modellab.engines import (
     Capabilities, EngineAdapter, ErrorCode, Feature, FinishReason,
     GenerationRequest, Message, OpenAIAdapter, Support, ToolDefinition,
 )
-from modellab.engines.openai import DEFAULT_CAPABILITIES
+from modellab.engines.openai import DEFAULT_CAPABILITIES, EndpointCapabilities
 
 
 REQUEST = GenerationRequest("synthetic-model", (Message("user", "synthetic prompt"),))
@@ -514,6 +514,21 @@ class MemoryTransportTests(EndpointCases, unittest.TestCase):
 
 
 class ContractTests(unittest.TestCase):
+    def test_prompt_cache_capability_requires_explicit_engine_style(self) -> None:
+        from modellab.benchmark import prompt_cache_policy
+        with OpenAIAdapter("http://example.com", "", engine_style="llamacpp") as client:
+            self.assertEqual(client.capabilities.disable_prompt_cache, Support.SUPPORTED)
+            self.assertEqual(prompt_cache_policy(client), "disabled")
+        with OpenAIAdapter("http://example.com", "") as client:
+            self.assertEqual(client.capabilities.disable_prompt_cache, Support.UNSUPPORTED)
+            self.assertEqual(prompt_cache_policy(client), "distinct_prompts")
+            self.assertEqual(prompt_cache_policy(client, distinct_prompts=False), "uncontrolled")
+        forced = EndpointCapabilities(**DEFAULT_CAPABILITIES.__dict__, disable_prompt_cache=Support.SUPPORTED)
+        with self.assertRaises(ValueError):
+            OpenAIAdapter("http://example.com", "", capabilities=forced)
+        with self.assertRaises(ValueError):
+            OpenAIAdapter("http://example.com", "", engine_style="unknown")
+
     def test_global_openai_environment_is_ignored(self) -> None:
         with patch.dict(os.environ, {"OPENAI_BASE_URL": "http://example.com/global", "OPENAI_API_KEY": CANARY}, clear=True):
             with self.assertRaises(ValueError):

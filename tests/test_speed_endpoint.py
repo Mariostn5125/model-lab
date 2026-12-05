@@ -14,12 +14,11 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
-from modellab.benchmark import SpeedConfig, SpeedEndpoint
+from modellab.benchmark import SpeedConfig, SpeedEndpoint, run_speed
 from modellab.cli import main
 from modellab.domain import Result, ResultStatus
 from modellab.engines import Support
 from modellab.engines.openai import DEFAULT_CAPABILITIES
-from modellab.runner import run_speed
 from tests.test_benchmark import FakeClock, ROOT
 from tests.test_engines import MemoryResponse, sse
 
@@ -140,6 +139,31 @@ class SpeedEndpointCases:
         self.assertEqual(cell.status, ResultStatus.COMPLETE)
         self.assertEqual(cell.settings.engine_options["input_length_verification"], "content_only")
         self.assertEqual(cell.metrics["input_tokens"].value, 9)
+
+    def test_llamacpp_cache_disabled_and_warmups_have_distinct_verified_prompts(self):
+        output = StringIO()
+        with redirect_stdout(output):
+            code = main(["run", "speed", "--base-url", self.base_url, "--api-key", "", "--model", "synthetic-model",
+                         "--engine-style", "llamacpp", "--model-context-limit", "12", "--contexts", "8",
+                         "--output-tokens", "4", "--warmups", "1", "--repeats", "2", "--mtp", "uncontrolled",
+                         "--runs-dir", str(self.root / "runs")])
+        self.assertEqual(code, 0)
+        bodies = [body for route, body in self.calls if route == "/v1/chat/completions"]
+        self.assertEqual(len(bodies), 3)
+        self.assertTrue(all(body["cache_prompt"] is False for body in bodies))
+        prompts = [body["messages"][0]["content"] for body in bodies]
+        self.assertEqual(len({prompt.split()[0] for prompt in prompts}), 3)
+        self.assertTrue(all(len(prompt.split()) + 1 == 8 for prompt in prompts))
+        directory = next((self.root / "runs").iterdir())
+        manifest = json.loads((directory / "manifest.json").read_text())
+        self.assertEqual(manifest["prompt_cache"], "disabled")
+        self.assertEqual(manifest["capabilities"]["disable_prompt_cache"], "supported")
+        self.assertEqual(json.loads((directory / "results.json").read_text())[0]["settings"]["engine_options"]["prompt_cache"], "disabled")
+
+    def test_generic_cache_policy_does_not_send_llamacpp_extension(self):
+        run = self.execute()
+        self.assertEqual(json.loads((run.directory / "manifest.json").read_text())["prompt_cache"], "distinct_prompts")
+        self.assertTrue(all("cache_prompt" not in body for route, body in self.calls if route == "/v1/chat/completions"))
 
 
 class MemorySpeedEndpointTests(SpeedEndpointCases, unittest.TestCase):

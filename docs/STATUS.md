@@ -154,7 +154,8 @@
   pass through the adapter contract: the generic endpoint rejects both on and
   off, rather than silently running a different mode. Optional `uncontrolled`
   mode measures the server default and is labeled separately in cell IDs and
-  engine options. Prompt caching is always labeled uncontrolled/may reuse prefixes.
+  engine options. The cache policy fix below now uses distinct prompts for every
+  warmup/repeat and explicitly disables caching for selected llama.cpp endpoints.
 - Synthetic prompts use a versioned seeded word generator and bounded prefix
   search with a tokenizer callback. Exact length requires a tokenizer equality
   check, never character-count estimation. `SpeedEndpoint` uses the configured
@@ -188,13 +189,13 @@
   [--base-url http://example.com] [--contexts 8192 65536 262144]
   [--output-tokens 128] [--warmups 1] [--repeats 3] [--seed 0]
   [--mtp off on] [--non-streaming] [--stream-usage] [--timeout 30]
-  [--runs-dir <workspace-path>]`. `--mtp uncontrolled` explicitly enables
+  [--runs-dir <workspace-path>] [--engine-style openai|llamacpp]`.
+  `--mtp uncontrolled` explicitly enables
   measurements on a generic endpoint without pretending to control MTP.
   `--stream-usage` declares support for `stream_options.include_usage`.
   Credentials use the scoped environment or explicit `--api-key` argument.
   Exit codes: 0 complete, 2 invalid settings/storage setup, 3 partial/unsupported.
-  The speed-specific endpoint wrapper lives in `benchmark.py`; the only changes
-  to `engines/openai.py` remove the environment fallbacks and update its docstring.
+  The speed-specific endpoint wrapper lives in `benchmark.py`.
 - Domain records are unchanged. Their required cache-type enum fields have no
   unknown member: speed results use schema placeholders marked explicitly by
   `engine_options.cache_types=uncontrolled_schema_placeholders`. They do not
@@ -202,20 +203,81 @@
   is likewise qualified by `engine_options.mtp_mode=uncontrolled`. Full engine,
   artifact, tokenizer and hardware identities remain unverified; this minimal
   manifest does not claim milestone 13's full reproducibility/private-data runner.
-- Verified `./check.sh`: 189 tests discovered, 159 passed and 30 explicitly
+- Fixed prefill contamination from repeated prompt prefixes. Generator version
+  `synthetic-words-v2-distinct-prefix` assigns a unique leading word and seeded
+  body to every cell/warmup/repeat. Each prompt is tokenized independently before
+  timing; the bounded length search retains its distinguishing leading word.
+  Unknown tokenization remains labeled unverified. Common chat-template tokens
+  may still be shared, so distinct prompts do not claim server cache disabling.
+- Added the endpoint-specific `disable_prompt_cache` capability. Selecting
+  `--engine-style llamacpp` declares support and sends `cache_prompt: false` on
+  every generation, including warmups. Generic endpoints declare it unsupported
+  and receive no llama.cpp extension. Final speed manifests and cell settings
+  record `disabled` or `distinct_prompts`; non-speed callers without either
+  policy use `uncontrolled`. `benchmark.run_speed` wraps the existing minimal
+  runner and atomically finalizes this benchmark provenance on complete or
+  partial return. Until finalization, the shared runner's provisional manifest
+  conservatively retains its older uncontrolled-cache label. The shared
+  `engines/base.py`, `runner.py` and domain records were not changed.
+- Milestone 15 implementation: added `modellab/suites/schema.py`, `tools.py`,
+  `reasoning.py` and aggregate suite execution in `__init__.py`. Shipped 12
+  synthetic cases each in `suites/data/tools.json` and `reasoning.json`.
+  Top-level case files require `schema_version: 1`, the suite name and a nonempty
+  `cases` list; loading is bounded to 4 MiB / 1,000 cases, with strict duplicate
+  key, field, identifier and schema checks. All cases validate before requests
+  or result-directory creation. No real tools are executed.
+- Tool cases declare definitions and exact expected calls, including no-tool
+  and multi-call cases. Evaluation checks function choice, required multiplicity,
+  JSON-object arguments against each tool schema, and exact expected arguments
+  independently of call order. Extra or duplicate calls cannot pass. No-tool
+  cases use `tool_choice: auto` so success is measured rather than forced.
+  Restricted schema support: one `type`, `required`, `properties`, boolean
+  `additionalProperties`, `enum`, `items`, `minimum`/`maximum`, and
+  `minLength`/`maxLength`. Unsupported keywords, incompatible keyword/type pairs,
+  malformed bounds and invalid reference arguments fail at load time. Booleans
+  never count as numbers; integral JSON numbers satisfy integer schemas.
+- Reasoning cases declare an exact reference answer and normalization version:
+  `trim-v1` strips surrounding whitespace only; `casefold-v1` also case-folds;
+  `numeric-v1` compares finite decimal/scientific-notation values exactly using
+  Decimal. There is no fuzzy matching, answer extraction, tolerance, unit removal
+  or fraction parsing. Malformed numeric output, empty output and unexpected
+  tool calls are invalid outputs; valid but unequal answers are wrong answers.
+- Added `modellab run tools` and `modellab run reasoning`, each with `--model`,
+  optional `--base-url`/`--api-key`, `--cases <runtime-json-path>`, `--output-tokens`,
+  `--timeout` and `--runs-dir`. Omitted cases use the synthetic built-ins; external
+  files are read at runtime and never copied. Both commands use the existing
+  OpenAI-compatible adapter, non-streaming generation, and temperature zero.
+  Complete evaluation exits 0 even when answers are wrong; invalid cases/settings
+  exit 2, and partial/interrupted or unsupported evaluation exits 3.
+- Suite output is one aggregate domain Result plus a sanitized manifest, written
+  atomically under a neutral run ID. It contains pass rate, evaluated/passed/wrong
+  counts, invalid outputs, transport failures, unsupported/unattempted counts,
+  and tool-component pass counts. Pass rate uses evaluated outputs, including
+  invalid outputs, and excludes transport/unsupported cases; zero evaluated
+  outputs produce a null rate. Transport failures and interruption produce a
+  partial run. No case IDs, prompts, references, responses, tool definitions or
+  arguments, case-file paths/digests, endpoint URLs or model aliases are written.
+  Required domain context/cache/MTP fields are explicitly labeled placeholders
+  or uncontrolled in engine options. Full private-run replay and isolation remain
+  milestone 13/16 work; this delivery adds only the requested aggregate suites.
+- Verified `./check.sh`: 213 tests discovered, 176 passed and 37 explicitly
   skipped because this execution environment prohibits loopback socket creation
   (`PermissionError`). Syntax compilation passes. New speed tests cover all six
   context/MTP cells with fake adapters/tokenizers, a fake clock, output reserve,
   medians/spread, warmup exclusion, missing metrics, Result round trips, canaries,
   partial results and atomic checkpoint failures. In-memory transport tests
   exercise the CLI, endpoint tokenization and all three uncontrolled contexts.
-  Four new speed HTTP tests join the 26 existing loopback tests; they are skipped
+  New checks verify per-sample prompt prefixes/token counts, cache flag and final
+  manifest policy, all built-in cases, exact known suite scores, malformed JSON,
+  missing/wrong calls, schema violations, unsupported keywords, numeric/case-fold
+  rules, privacy canaries and interrupted aggregate writes. Eleven speed/suite
+  HTTP tests join the 26 existing loopback tests; they are skipped
   only when socket creation is forbidden. The endpoint cases also exist as
   threaded `http.server` integration tests and run when loopback is permitted.
   They cover streaming/non-streaming, phase timings present/absent, missing/zero
   usage, fragmented tools, timeouts, HTTP 500, malformed JSON, unsupported
   controls, bounds and synthetic privacy canaries. Actual HTTP integration is
-  **not verified here**; milestones 10 and 14 acceptance remain pending that check.
+  **not verified here**; milestones 10, 14 and 15 acceptance remain pending that check.
   The existing 104 tests pass, including hand-computed mixed-type
   weights (K-quants and BF16), shared/unshared ties, split GGUF inventories,
   Qwen3-MoE geometry, exact KV cache types/mixed types, GQA/MQA, window reclamation,
@@ -225,7 +287,7 @@
   cover tensor conservation, uneven GPU placement, host offload peaks, MTP
   on/off/unloading, exact and one-byte-over budgets, incomplete verdicts, and
   generated-GGUF CLI runs through both entry points.
-  Domain records and fit/scout/report behavior remain unchanged by milestone 14.
+  Domain records and fit/scout/report behavior remain unchanged by milestone 15.
   No new dependencies were added or installed; no downloads were performed.
 
 ## Next
@@ -236,18 +298,19 @@
   review. Add explicit rules and synthetic fixtures
   before supporting more architectures, storage types or MTP layouts.
 - Run `./check.sh` where loopback sockets are permitted and require no skipped
-  endpoint cases to finish milestones 10 and 14 acceptance. No external server or network
+  endpoint cases to finish milestones 10, 14 and 15 acceptance. No external server or network
   access is needed; the integration server binds only to loopback with synthetic
   data, as explicitly requested for this milestone.
 - Implement binary/fork adapters, the full reproducible/private-data runner,
-  task suites, cached scouting and reports following milestones 11–13 and 15–18.
-  `fit` and synthetic `run speed` are available; scout/report still fail
-  explicitly, and private evaluation input is not accepted by the speed runner.
+  coding/writing suites, cached scouting and reports following milestones 11–13
+  and 16–18. `fit`, synthetic `run speed`, `run tools` and `run reasoning` are
+  available; scout/report still fail explicitly. Speed remains synthetic-only;
+  tool/reasoning cases can be supplied at runtime with aggregate-only output.
 - Add reviewed published-size golden records before claiming validated fit math.
 
 ## Blocked
 
-Milestones 10 and 14 HTTP integration verification is blocked by this environment's
+Milestones 10, 14 and 15 HTTP integration verification is blocked by this environment's
 socket restriction; the tests report explicit skips rather than claiming HTTP
 coverage from in-memory tests. Later work needs reviewed public size references
 and hardware calibration; coding evaluation requires an isolation backend.

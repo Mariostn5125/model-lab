@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "suite": "reasoning",
+  "cases": [
+    {
+      "id": "synthetic-reasoning-01",
+      "prompt": "What is 7 + 5? Return only the number.",
+      "answer": "12",
+      "normalization": "numeric-v1"
+    },
+    {
+      "id": "synthetic-reasoning-02",
+      "prompt": "What is 9 multiplied by 6? Return only the number.",
+      "answer": "54",
+      "normalization": "numeric-v1"
+    },
+    {
+      "id": "synthetic-reasoning-03",
+      "prompt": "What is 100 minus 37? Return only the number.",
+      "answer": "63",
+      "normalization": "numeric-v1"
+    },
+    {
+      "id": "synthetic-reasoning-04",
+      "prompt": "What is one quarter as a decimal? Return only the number.",
+      "answer": "0.25",
+      "normalization": "numeric-v1"
+    },
+    {
+      "id": "synthetic-reasoning-05",
+      "prompt": "What is negative three plus one? Return only the number.",
+      "answer": "-2",
+      "normalization": "numeric-v1"
+    },
+    {
+      "id": "synthetic-reasoning-06",
+      "prompt": "A box has 4 rows of 8 cubes. How many cubes? Return only the number.",
+      "answer": "32",
+      "normalization": "numeric-v1"
+    },
+    {
+      "id": "synthetic-reasoning-07",
+      "prompt": "Every dax is a mip. Every mip is a zot. Is every dax a zot? Answer yes or no.",
+      "answer": "yes",
+      "normalization": "casefold-v1"
+    },
+    {
+      "id": "synthetic-reasoning-08",
+      "prompt": "A square is red. Is it blue? Answer yes or no.",
+      "answer": "no",
+      "normalization": "casefold-v1"
+    },
+    {
+      "id": "synthetic-reasoning-09",
+      "prompt": "Order is red, green, blue. Which color is in the middle? Return only its name.",
+      "answer": "green",
+      "normalization": "casefold-v1"
+    },
+    {
+      "id": "synthetic-reasoning-10",
+      "prompt": "Continue the sequence 2, 4, 8, 16 with one number.",
+      "answer": "32",
+      "normalization": "numeric-v1"
+    },
+    {
+      "id": "synthetic-reasoning-11",
+      "prompt": "Reverse the characters in abc. Return only the result.",
+      "answer": "cba",
+      "normalization": "trim-v1"
+    },
+    {
+      "id": "synthetic-reasoning-12",
+      "prompt": "Return the exact case-sensitive code AbC after removing its surrounding spaces.",
+      "answer": "AbC",
+      "normalization": "trim-v1"
+    }
+  ]
+}

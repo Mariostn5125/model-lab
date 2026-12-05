@@ -7,13 +7,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from modellab.benchmark import SpeedConfig, TokenMeasurement, run_speed_cell, synthetic_prompt
+from modellab.benchmark import SpeedConfig, TokenMeasurement, run_speed, run_speed_cell, synthetic_prompt
 from modellab.domain import Result, ResultStatus
 from modellab.engines import (
     Capabilities, EngineAdapter, ErrorCode, FinishReason, GenerationResponse,
     PreflightResult, Support, Timings, TokenCounts,
 )
-from modellab.runner import _atomic_json, run_speed
+from modellab.runner import _atomic_json
 
 ROOT = Path(__file__).resolve().parents[1]
 CANARY = "synthetic-private-canary"
@@ -99,7 +99,10 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(cell.metrics["decode_tokens_per_second"].value, 4)
         self.assertEqual([request.mtp_enabled for request in self.adapter.preflights], [False, True] * 3)
         self.assertTrue(all(request.max_tokens == 4 for request in self.adapter.requests))
-        self.assertEqual(self.adapter.requests[0].messages, self.adapter.requests[3].messages)
+        prompts = [request.messages[0].content for request in self.adapter.requests]
+        self.assertEqual(len(set(prompts)), 18)
+        self.assertEqual(len({prompt.split()[0] for prompt in prompts}), 18)
+        self.assertEqual(json.loads((run.directory / "manifest.json").read_text())["prompt_cache"], "distinct_prompts")
 
     def test_warmups_excluded_median_spread_counts_and_fake_clock(self):
         self.adapter.responses = [sample(prefill_ns=1), sample(prefill_ns=2_000_000_000), sample(prefill_ns=4_000_000_000)]
@@ -162,7 +165,23 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(run.status, "complete")
         self.assertIsNone(self.adapter.requests[0].mtp_enabled)
         self.assertEqual(run.results[0].settings.engine_options["mtp_mode"], "uncontrolled")
-        self.assertEqual(run.results[0].settings.engine_options["prompt_cache"], "uncontrolled_may_reuse_prefix")
+        self.assertEqual(run.results[0].settings.engine_options["prompt_cache"], "distinct_prompts")
+
+    def test_every_sample_is_tokenized_separately_and_prefixes_are_deterministic(self):
+        observed = []
+
+        def verify(text):
+            observed.append(text)
+            return tokens(text)
+
+        run_speed_cell(self.adapter, CANARY, self.config, run_id="synthetic-run", input_tokens=8,
+                       mtp_mode="off", tokenizer=verify, clock=FakeClock())
+        sent = [request.messages[0].content for request in self.adapter.requests]
+        self.assertEqual(observed, sent)
+        self.assertEqual(len(set(sent)), 3)
+        self.assertEqual(len({value.split()[0] for value in sent}), 3)
+        self.assertTrue(all(tokens(value) == 8 for value in sent))
+        self.assertEqual(sent, [synthetic_prompt(8, self.config.seed, tokens, sample_index=i).text for i in range(3)])
 
     def test_partial_failures_and_output_length_mismatch(self):
         self.adapter.responses = [sample(), sample(), GenerationResponse(error=ErrorCode.TIMEOUT)]

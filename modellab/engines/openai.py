@@ -15,7 +15,7 @@ timeout_seconds is a socket-operation timeout, not a whole-generation deadline.
 The adapter consumes SSE into one response; it does not yield live callbacks.
 """
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from decimal import Decimal, ROUND_HALF_UP
 from email.message import Message as Headers
 from http.client import HTTPException
@@ -40,6 +40,13 @@ DEFAULT_CAPABILITIES = Capabilities(
     streaming=Support.SUPPORTED, tool_calls=Support.SUPPORTED,
     mtp_control=Support.UNSUPPORTED, cache_type_control=Support.UNSUPPORTED,
 )
+
+
+@dataclass(frozen=True)
+class EndpointCapabilities(Capabilities):
+    """Endpoint-specific extension, independent of KV cache storage control."""
+
+    disable_prompt_cache: Support = Support.UNSUPPORTED
 
 
 class _Fault(Exception):
@@ -277,7 +284,7 @@ class OpenAIAdapter(EngineAdapter):
     def __init__(self, base_url: str | None = None, api_key: str | None = None, *,
                  capabilities: Capabilities = DEFAULT_CAPABILITIES, timeout_seconds: float = 30.0,
                  max_response_bytes: int = 8 * 1024 * 1024, max_event_bytes: int = 1024 * 1024,
-                 max_request_bytes: int = 1024 * 1024) -> None:
+                 max_request_bytes: int = 1024 * 1024, engine_style: str = "openai") -> None:
         base_url = base_url if base_url is not None else os.environ.get("MODELLAB_OPENAI_BASE_URL")
         api_key = api_key if api_key is not None else os.environ.get("MODELLAB_OPENAI_API_KEY", "")
         try:
@@ -306,8 +313,17 @@ class OpenAIAdapter(EngineAdapter):
             raise ValueError("capabilities must be a Capabilities record")
         if capabilities.mtp_control != Support.UNSUPPORTED or capabilities.cache_type_control != Support.UNSUPPORTED:
             raise ValueError("the generic endpoint adapter cannot declare MTP or cache control support")
+        if engine_style not in ("openai", "llamacpp"):
+            raise ValueError("unsupported endpoint engine style")
+        if (engine_style != "llamacpp"
+                and getattr(capabilities, "disable_prompt_cache", Support.UNSUPPORTED) == Support.SUPPORTED):
+            raise ValueError("disabling prompt cache requires the llamacpp engine style")
         self._api_key = api_key
-        self._capabilities = capabilities
+        self._capabilities = EndpointCapabilities(
+            **{item.name: getattr(capabilities, item.name) for item in fields(Capabilities)},
+            disable_prompt_cache=Support.SUPPORTED if engine_style == "llamacpp" else Support.UNSUPPORTED,
+        )
+        self.engine_style = engine_style
         self._timeout = timeout_seconds
         self._max_response = max_response_bytes
         self._max_event = max_event_bytes
@@ -316,7 +332,7 @@ class OpenAIAdapter(EngineAdapter):
         self._closed = False
 
     @property
-    def capabilities(self) -> Capabilities:
+    def capabilities(self) -> EndpointCapabilities:
         return self._capabilities
 
     def close(self) -> None:
@@ -429,6 +445,8 @@ class OpenAIAdapter(EngineAdapter):
             "model": request.model, "messages": [{"role": message.role, "content": message.content} for message in request.messages],
             "stream": request.stream, "max_tokens": request.max_tokens, "temperature": request.temperature, "n": 1,
         }
+        if self.capabilities.disable_prompt_cache == Support.SUPPORTED:
+            body["cache_prompt"] = False
         if request.stream and self.capabilities.usage_counts == Support.SUPPORTED:
             body["stream_options"] = {"include_usage": True}
         if request.tools:

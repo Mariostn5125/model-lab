@@ -5,10 +5,11 @@ from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from modellab.benchmark import DEFAULT_CONTEXTS, SpeedConfig, SpeedEndpoint
+from modellab.benchmark import DEFAULT_CONTEXTS, SpeedConfig, SpeedEndpoint, prompt_cache_policy, run_speed
 from modellab.engines import Support
 from modellab.engines.openai import DEFAULT_CAPABILITIES
-from modellab.runner import run_speed
+from modellab.engines.openai import OpenAIAdapter
+from modellab.suites import run_suite
 from modellab.config import load_profile
 from modellab.domain import ValidationError
 from modellab.fit import MAX_BYTES
@@ -151,6 +152,8 @@ def _speed_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--base-url", help="Runtime endpoint, e.g. http://example.com; otherwise MODELLAB_OPENAI_BASE_URL.")
     parser.add_argument("--api-key", help="Runtime key; otherwise MODELLAB_OPENAI_API_KEY. Never persisted.")
     parser.add_argument("--model", required=True, help="Runtime model alias; never persisted.")
+    parser.add_argument("--engine-style", choices=("openai", "llamacpp"), default="openai",
+                        help="llamacpp explicitly disables prompt caching; all speed samples use distinct prompts.")
     parser.add_argument("--model-context-limit", required=True, type=_bytes, help="Caller-asserted total input + output limit.")
     parser.add_argument("--contexts", nargs="+", type=_bytes, default=list(DEFAULT_CONTEXTS), help="Input-token targets.")
     parser.add_argument("--output-tokens", type=_bytes, default=128)
@@ -163,7 +166,7 @@ def _speed_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--stream-usage", action="store_true", help="Declare endpoint support for stream_options.include_usage.")
     parser.add_argument("--timeout", type=float, default=30, help="Per socket-operation timeout in seconds.")
     parser.add_argument("--runs-dir", type=Path, help="Results directory inside this workspace (default: runs/).")
-    parser.epilog = "Caching is uncontrolled and labeled. Exit codes: 0 complete, 2 invalid settings, 3 partial/unsupported."
+    parser.epilog = "Cache policy: disabled for llamacpp, distinct_prompts otherwise. Exit codes: 0 complete, 2 invalid settings, 3 partial/unsupported."
 
 
 def _speed(args: argparse.Namespace) -> int:
@@ -172,12 +175,33 @@ def _speed(args: argparse.Namespace) -> int:
                          repeats=args.repeats, seed=args.seed, stream=not args.non_streaming)
     capabilities = replace(DEFAULT_CAPABILITIES, usage_counts=Support.SUPPORTED if args.stream_usage else Support.UNKNOWN)
     with SpeedEndpoint(args.base_url, args.api_key, capabilities=capabilities, seed=config.seed,
-                       timeout_seconds=args.timeout, max_request_bytes=8 * 1024 * 1024) as adapter:
+                       timeout_seconds=args.timeout, max_request_bytes=8 * 1024 * 1024, engine_style=args.engine_style) as adapter:
         run = run_speed(adapter, args.model, config, tokenizer=adapter.tokenize, runs_directory=args.runs_dir)
     print(f"{run.id}: {run.status}; {len(run.results)} cells; runs directory contains manifest.json and results.json")
-    print("Prompt caching: uncontrolled; the server may reuse prefixes.")
+    print(f"Prompt cache policy: {prompt_cache_policy(adapter)}.")
     for cell in run.results:
         print(f"{cell.case_group_id}: {cell.status.value}; samples={cell.sample_count}; reason={cell.reason_code or 'none'}")
+    return 0 if run.status == "complete" else 3
+
+
+def _suite_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--base-url", help="Runtime endpoint; otherwise MODELLAB_OPENAI_BASE_URL.")
+    parser.add_argument("--api-key", help="Runtime key; otherwise MODELLAB_OPENAI_API_KEY. Never persisted.")
+    parser.add_argument("--model", required=True, help="Runtime model alias; never persisted.")
+    parser.add_argument("--cases", type=Path, help="Runtime JSON cases; defaults to the built-in synthetic suite.")
+    parser.add_argument("--output-tokens", type=_bytes, default=256)
+    parser.add_argument("--timeout", type=float, default=30)
+    parser.add_argument("--runs-dir", type=Path, help="Aggregate results directory inside this workspace.")
+    parser.epilog = "No tools are executed. Only suite aggregates are saved; no prompts, responses or case identifiers."
+
+
+def _suite(args: argparse.Namespace) -> int:
+    with OpenAIAdapter(args.base_url, args.api_key, timeout_seconds=args.timeout) as adapter:
+        run = run_suite(adapter, args.model, args.suite, cases_path=args.cases,
+                        runs_directory=args.runs_dir, output_tokens=args.output_tokens)
+    metrics = run.result.metrics
+    print(f"{run.id}: {run.status}; pass rate={metrics['pass_rate'].value}; "
+          f"evaluated={run.result.sample_count}; invalid={metrics['invalid_outputs'].value}")
     return 0 if run.status == "complete" else 3
 
 
@@ -200,12 +224,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             suites = command.add_subparsers(dest="suite", required=True)
             speed = suites.add_parser("speed", help="Run a synthetic speed matrix against an explicit endpoint.")
             _speed_arguments(speed)
+            for name in ("tools", "reasoning"):
+                _suite_arguments(suites.add_parser(name, help=f"Evaluate the {name} suite and save aggregates only."))
     args = parser.parse_args(argv)
     if args.command == "run":
         try:
-            return _speed(args)
+            return _speed(args) if args.suite == "speed" else _suite(args)
         except (OSError, ValueError):
-            parser.error("invalid speed settings or unavailable results directory; no runtime connection details logged")
+            parser.error("invalid run settings, cases or unavailable results directory; no private data logged")
     if args.command == "fit":
         try:
             report = _fit(args)
