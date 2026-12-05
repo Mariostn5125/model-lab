@@ -27,7 +27,10 @@
   Limits cover metadata bytes, counts, strings, arrays, dimensions, element/byte
   overflow, alignment and file ranges. Duplicate names/keys, overlapping tensor
   ranges, malformed metadata, truncation and unsupported formats fail clearly.
-  Initial tensor storage types are F32, F16, Q4_0 and Q8_0.
+  Tensor storage types now include F32, F16, BF16, Q4_0/Q4_1, Q5_0/Q5_1,
+  Q8_0, and Q2_K/Q3_K/Q4_K/Q5_K/Q6_K/Q8_K. One GGML table supplies parser and
+  weight-accounting layouts, with ggml's type_traits/block structs named as the
+  reference for coordinator review. IQ* and other types remain unsupported.
 - Milestone 5: added `normalize_config`/`load_config` with explicit Llama dense
   and Qwen2-MoE rules for attention, GQA dimensions, dense/routed/shared expert
   tensors, sparse-layer schedules, sliding windows, biases and embedding ties.
@@ -35,23 +38,46 @@
   `Quantization` from observed tensors and caller-supplied artifact identity.
   Parameter counts are logical geometry, not runtime memory estimates. A GGUF
   metadata-prefix digest is never substituted for a full artifact digest.
+- Extended architecture rules to Qwen3-MoE (`qwen3_moe`, GGUF `qwen3moe`):
+  bias-free projections, Q/K norm weights of `[head_dim]` shared across heads,
+  and no shared expert by default. An explicit shared expert width enables the
+  documented shared expert/gate layout. Synthetic config and GGUF fixtures
+  verify the geometry, parameter counts and exact mixed-format weight bytes.
+- Added complete multi-shard GGUF normalization. Split counts and zero-based
+  indices must match the supplied set; declared total tensor counts are checked
+  when present. Duplicate tensors, incomplete sets and conflicting common
+  metadata fail explicitly. Later shards may omit common metadata; each tensor
+  retains its source shard and alignment. Output and combined metadata digests
+  are stable under input shard reordering; full artifact-set identity remains
+  caller-supplied.
+- Milestone 6: added pure `tensor_weight` and `account_weights` functions with
+  per-tensor, per-role and per-shard totals. Block payload and overhead bytes
+  are exact; padding is reported separately as independent per-tensor alignment
+  round-up, including the final tensor's tail. These are weight allocations,
+  not exact file lengths or full runtime VRAM estimates. All resident MoE expert
+  tensors are counted. Tied chains share only with `share_tied=True` and matching
+  shapes, formats and alignment; owner bytes are attributed once and aliases
+  remain visible with zero contributions. Missing/duplicate storage, invalid
+  rows, unknown layouts, bad ties and arithmetic overflow fail clearly.
 - Unknown architectures and missing geometry raise `UnresolvedMetadata` with a
   reason. Nonzero MTP counts are recognized but remain unresolved because the
   supported base rules do not define fork-specific MTP tensor layouts. GGUF
-  multi-shard assembly, per-layer window rules, additional storage types and
-  big-endian files are outside the initial supported subset. No invented
+  per-layer window rules, IQ* and other unlisted storage types, and big-endian
+  files remain outside the supported subset. No invented
   geometry, quantization or published-size references are produced.
-- Verified `./check.sh`: all 47 tests pass, including generated GGUF fixtures,
-  guarded no-payload reads, adversarial bounds/truncation checks, dense/MoE layer
-  and tensor maps, unresolved inputs, record round trips and hardware profiles;
-  syntax compilation passes. Domain records and CLI behavior remain unchanged.
+- Verified `./check.sh`: all 67 tests pass, including hand-computed mixed-type
+  weights (K-quants and BF16), shared/unshared ties, split GGUF inventories,
+  Qwen3-MoE geometry, generated no-payload-read fixtures, adversarial bounds and
+  invalid-input cases, record round trips and hardware profiles. Syntax
+  compilation passes. Domain records and CLI behavior remain unchanged.
   No new dependencies were added or installed; no downloads were performed.
 
 ## Next
 
-- Implement tensor weight accounting, published-size validation, KV/state math
-  and placement/offload fit (milestones 6–9). Milestones 2–5 are complete for the
-  documented initial metadata subset. Add explicit rules and synthetic fixtures
+- Implement published-size validation, KV/state math and placement/offload fit
+  (milestones 7–9). Milestones 2–6 are complete for the documented metadata
+  subset. Cross-check the expanded GGML table against upstream during coordinator
+  review. Add explicit rules and synthetic fixtures
   before supporting more architectures, storage types or MTP layouts.
 - Implement engine adapters, reproducible evaluation, cached scouting and reports
   following milestones 10–18. Commands currently fail explicitly after parsing;
@@ -60,6 +86,6 @@
 
 ## Blocked
 
-Nothing for milestones 4–5's supported subset. Later work needs reviewed public size references and
-hardware calibration; coding evaluation requires an isolation backend. No new
-dependencies were added or installed.
+Nothing for milestone 6's supported subset. Later work needs reviewed public
+size references and hardware calibration; coding evaluation requires an isolation
+backend. No new dependencies were added or installed.

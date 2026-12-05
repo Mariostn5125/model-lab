@@ -50,7 +50,11 @@ def gguf(entries: list[tuple[str, int, object]],
     data_offset = (directory_end + alignment - 1) // alignment * alignment
     data = header + bytes(data_offset - directory_end)
     if payload:
-        sizes = {0: (1, 4), 1: (1, 2), 2: (32, 18), 8: (32, 34)}
+        # Independent fixture byte sizes, never imported from the reader's table.
+        sizes = {0: (1, 4), 1: (1, 2), 2: (32, 18), 3: (32, 20),
+                 6: (32, 22), 7: (32, 24), 8: (32, 34), 10: (256, 84),
+                 11: (256, 110), 12: (256, 144), 13: (256, 176),
+                 14: (256, 210), 15: (256, 292), 30: (1, 2)}
         end = max((offset + prod(shape) // sizes[kind][0] * sizes[kind][1]
                    for _, shape, kind, offset in tensors), default=0)
         if end > 65536:
@@ -97,6 +101,33 @@ class DirectoryOnlyStream(BytesIO):
 
 
 class GGUFMetadataTests(unittest.TestCase):
+    def test_expanded_types_have_exact_spans_without_payload_reads(self) -> None:
+        # A [2, 256] logical matrix: two contiguous rows of 256 elements.
+        cases = ((30, "bf16", 1024), (3, "q4_1", 320),
+                 (6, "q5_0", 352), (7, "q5_1", 384),
+                 (10, "q2_k", 168), (11, "q3_k", 220),
+                 (12, "q4_k", 288), (13, "q5_k", 352),
+                 (14, "q6_k", 420), (15, "q8_k", 584))
+        for kind, storage_type, expected in cases:
+            with self.subTest(kind=kind):
+                entries = [(key, tag, 256 if key == "llama.embedding_length" else value)
+                           for key, tag, value in dense_entries()]
+                fixture = gguf(entries, [("token_embd.weight", (256, 2), kind, 0)])
+                parsed = read_gguf(DirectoryOnlyStream(fixture))
+                self.assertEqual(parsed.tensors[0].stored_bytes, expected)
+                _, quantization = normalized(fixture.data)
+                self.assertEqual(quantization.tensors[0].storage_type, storage_type)
+        for kind in (16, 17, 18, 19, 20, 21, 22, 23, 29, 99):
+            with self.subTest(unsupported_kind=kind):
+                fixture = gguf([], [("unsupported", (256,), kind, 0)], payload=False)
+                with self.assertRaisesRegex(GGUFError, "unsupported GGML tensor type"):
+                    read_gguf(BytesIO(fixture.data))
+        for kind in (10, 11, 12, 13, 14, 15):
+            with self.subTest(invalid_row_type=kind):
+                fixture = gguf([], [("bad-row", (128, 2), kind, 0)], payload=False)
+                with self.assertRaisesRegex(GGUFError, "block size"):
+                    read_gguf(BytesIO(fixture.data))
+
     def test_exact_descriptors_and_no_payload_reads(self) -> None:
         for version in (2, 3):
             with self.subTest(version=version):

@@ -1,14 +1,18 @@
-"""Explicit tensor-layout rules for Llama and Qwen2-MoE, not arbitrary variants.
+"""Explicit tensor-layout rules for Llama, Qwen2-MoE and Qwen3-MoE.
 
 Shapes use logical [output, input] matrix order. Counts describe unique logical
 parameters, not resident bytes or engine tying behavior. Qwen routed parameters
 are counted at top-k per token; shared experts and routers remain active.
 
 Architecture defaults: untied embeddings; Llama has no projection/MLP biases;
-Qwen2-MoE has Q/K/V biases, a shared-expert gate and no output/MLP biases. Both
-use two RMSNorm weights per block and a final RMSNorm. Missing KV heads are not
+Qwen2-MoE has Q/K/V biases, a shared-expert gate and no output/MLP biases.
+Qwen3-MoE has no projection biases and has Q/K RMSNorm weights of [head_dim],
+shared across heads, not [head_count, head_dim]. Shared experts are absent by
+default; an explicit shared_expert_intermediate_size enables the same shared
+expert and scalar gate layout used by Qwen2-MoE. All rules use two block RMSNorm
+weights and a final RMSNorm. Missing KV heads are not
 inferred. A missing head_dim is derived only from an exact hidden/head division.
-Nonzero MTP counts are recognized but unresolved: these two base architectures
+Nonzero MTP counts are recognized but unresolved: these base architectures
 do not specify a fork's MTP tensor layout. No imaginary head weights are added.
 """
 
@@ -50,7 +54,8 @@ def _boolean(config: dict[str, object], key: str, default: bool) -> bool:
 
 
 def architecture(config: dict[str, object]) -> str:
-    aliases = {"LlamaForCausalLM": "llama", "Qwen2MoeForCausalLM": "qwen2_moe"}
+    aliases = {"LlamaForCausalLM": "llama", "Qwen2MoeForCausalLM": "qwen2_moe",
+               "Qwen3MoeForCausalLM": "qwen3_moe"}
     model_type = config.get("model_type")
     declared = config.get("architectures")
     if declared is not None:
@@ -64,8 +69,8 @@ def architecture(config: dict[str, object]) -> str:
             model_type = inferred
         elif model_type != inferred:
             raise UnresolvedMetadata("conflicting_architecture", "model_type and architectures disagree")
-    if model_type not in ("llama", "qwen2_moe"):
-        raise UnresolvedMetadata("unsupported_architecture", "supported model_type values are llama and qwen2_moe")
+    if model_type not in ("llama", "qwen2_moe", "qwen3_moe"):
+        raise UnresolvedMetadata("unsupported_architecture", "supported model_type values are llama, qwen2_moe and qwen3_moe")
     return model_type
 
 
@@ -155,16 +160,20 @@ def normalize_architecture(config: dict[str, object], *, model_id: str,
     attention_bias = _boolean(config, "attention_bias", family == "qwen2_moe")
     if family == "qwen2_moe" and (mlp_bias or not attention_bias):
         raise UnresolvedMetadata("unsupported_bias_layout", "Qwen2-MoE requires its Q/K/V-only bias layout")
+    if family == "qwen3_moe" and (mlp_bias or attention_bias):
+        raise UnresolvedMetadata("unsupported_bias_layout", "Qwen3-MoE requires bias-free projections")
     if family == "llama" and any(config.get(key, 0) for key in ("num_experts", "num_experts_per_tok")):
         raise UnresolvedMetadata("unsupported_architecture", "Llama rule is dense only")
     experts = active_experts = moe_width = shared_width = 0
     sparse_step = 1
     dense_layers: list[int] = []
-    if family == "qwen2_moe":
+    is_moe = family in ("qwen2_moe", "qwen3_moe")
+    if is_moe:
         experts = integer(config, "num_experts", maximum=4096)
         active_experts = integer(config, "num_experts_per_tok", maximum=experts)
         moe_width = integer(config, "moe_intermediate_size")
-        shared_width = integer(config, "shared_expert_intermediate_size", minimum=0)
+        if family == "qwen2_moe" or "shared_expert_intermediate_size" in config:
+            shared_width = integer(config, "shared_expert_intermediate_size", minimum=0)
         sparse_step = integer({"decoder_sparse_step": config.get("decoder_sparse_step", 1)},
                               "decoder_sparse_step", maximum=MAX_LAYERS)
         raw_dense = config.get("mlp_only_layers", [])
@@ -173,7 +182,7 @@ def normalize_architecture(config: dict[str, object], *, model_id: str,
         if len(set(raw_dense)) != len(raw_dense):
             raise ValidationError("mlp_only_layers: duplicate layer indices")
         dense_layers = raw_dense
-    sparse = [family == "qwen2_moe" and i not in dense_layers and (i + 1) % sparse_step == 0
+    sparse = [is_moe and i not in dense_layers and (i + 1) % sparse_step == 0
               for i in range(count)]
     dense_width = integer(config, "intermediate_size") if not all(sparse) else 0
     inventory = _Inventory([])
@@ -195,6 +204,9 @@ def normalize_architecture(config: dict[str, object], *, model_id: str,
             inventory.add(f"{prefix}.self_attn.{projection}.weight", shape, "attention")
             if attention_bias and (family == "llama" or projection != "o_proj"):
                 inventory.add(f"{prefix}.self_attn.{projection}.bias", [shape[0]], "attention")
+        if family == "qwen3_moe":
+            for norm in ("q_norm", "k_norm"):
+                inventory.add(f"{prefix}.self_attn.{norm}.weight", [head_dim], "norm")
         if sparse[i]:
             inventory.add(f"{prefix}.mlp.gate.weight", [experts, hidden], "router")
             for expert in range(experts):

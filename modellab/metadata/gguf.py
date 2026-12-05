@@ -4,14 +4,15 @@ No tensor payload or alignment padding is read. A seekable binary stream supplie
 the file size for range checks. Physical shapes retain GGUF order (fastest axis
 first); domain Tensor shapes reverse it to logical output/input order.
 
-The initial storage whitelist is F32, F16, Q4_0 and Q8_0. Other types and nested
-metadata arrays fail explicitly. Block spans here validate file ranges only;
-runtime weight placement/accounting remains a separate milestone. A digest of
-the metadata prefix is NOT a digest of the complete artifact.
+Supported storage layouts are listed once in GGML_TYPES below. IQ* and other
+types, and nested metadata arrays, fail explicitly. Block spans here validate
+file ranges; the weight estimator uses the same layouts. A digest of the metadata
+prefix is NOT a digest of the complete artifact or a complete shard set.
 """
 
 from dataclasses import dataclass, fields, replace
 from hashlib import sha256
+import json
 import math
 from pathlib import Path
 import re
@@ -19,16 +20,31 @@ import struct
 from typing import BinaryIO
 
 from modellab.domain import Model, Quantization, SCHEMA_VERSION, Tensor, TensorStorage, ValidationError
-from modellab.metadata.architectures import MAX_PARAMETERS, UnresolvedMetadata, normalize_architecture
+from modellab.metadata.architectures import MAX_PARAMETERS, MAX_TENSORS, UnresolvedMetadata, normalize_architecture
 
 
 MAX_OFFSET = 2**63 - 1
-# name, elements/block, payload bytes/block, scale bytes/block, unquantized
-_STORAGE: dict[int, tuple[str, int, int, int, bool]] = {
+# Reference: ggml's type_traits in ggml/src/ggml.c, the ggml_type enum in
+# ggml/include/ggml.h, and block structs in ggml/src/ggml-common.h (QK_K = 256).
+# This is the single production table for parsing and weight validation.
+# name, elements/block, payload bytes/block, overhead bytes/block, unquantized
+# Payload includes quantized value bit planes; overhead includes scales, minima,
+# and auxiliary sums (Q8_K). The final byte size is payload + overhead.
+GGML_TYPES: dict[int, tuple[str, int, int, int, bool]] = {
     0: ("f32", 1, 4, 0, True),
     1: ("f16", 1, 2, 0, True),
     2: ("q4_0", 32, 16, 2, False),
+    3: ("q4_1", 32, 16, 4, False),
+    6: ("q5_0", 32, 20, 2, False),
+    7: ("q5_1", 32, 20, 4, False),
     8: ("q8_0", 32, 32, 2, False),
+    10: ("q2_k", 256, 64, 20, False),  # 84 bytes
+    11: ("q3_k", 256, 96, 14, False),  # 110 bytes
+    12: ("q4_k", 256, 128, 16, False),  # 144 bytes
+    13: ("q5_k", 256, 160, 16, False),  # 176 bytes
+    14: ("q6_k", 256, 192, 18, False),  # 210 bytes
+    15: ("q8_k", 256, 256, 36, False),  # 292 bytes
+    30: ("bf16", 1, 2, 0, True),
 }
 _SCALARS = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i",
             6: "f", 7: "B", 10: "Q", 11: "q", 12: "d"}
@@ -194,9 +210,9 @@ def read_gguf(stream: BinaryIO, *, limits: GGUFLimits | None = None) -> GGUFMeta
             elements *= dimension
             shape.append(dimension)
         kind = reader.uint("I")
-        if kind not in _STORAGE:
+        if kind not in GGML_TYPES:
             raise GGUFError("unsupported GGML tensor type")
-        _, block, payload, overhead, _ = _STORAGE[kind]
+        _, block, payload, overhead, _ = GGML_TYPES[kind]
         if shape[0] % block:
             raise GGUFError("GGUF tensor row is not divisible by quantization block size")
         blocks = elements // block
@@ -229,15 +245,11 @@ def load_gguf(path: str | Path, *, limits: GGUFLimits | None = None) -> GGUFMeta
         return read_gguf(stream, limits=limits)
 
 
-def _gguf_config(metadata: GGUFMetadata) -> dict[str, object]:
-    values = metadata.values
+def _gguf_config(values: dict[str, object], tensors: list[GGUFTensor]) -> dict[str, object]:
     family = values.get("general.architecture")
-    if family not in ("llama", "qwen2moe"):
-        raise UnresolvedMetadata("unsupported_architecture", "GGUF rules support llama and qwen2moe")
-    split_count = values.get("split.count", 1)
-    if type(split_count) is not int or split_count != 1:
-        raise UnresolvedMetadata("incomplete_shards", "multi-shard normalization requires all shard inventories")
-    if not metadata.tensors:
+    if family not in ("llama", "qwen2moe", "qwen3moe"):
+        raise UnresolvedMetadata("unsupported_architecture", "GGUF rules support llama, qwen2moe and qwen3moe")
+    if not tensors:
         raise UnresolvedMetadata("missing_tensors", "GGUF contains no tensors")
     prefix = str(family) + "."
     mapping = {
@@ -246,13 +258,15 @@ def _gguf_config(metadata: GGUFMetadata) -> dict[str, object]:
         "intermediate_size": "feed_forward_length", "max_position_embeddings": "context_length",
         "head_dim": "attention.key_length", "mtp_head_count": "nextn_predict_layers",
     }
-    config: dict[str, object] = {"model_type": "llama" if family == "llama" else "qwen2_moe"}
+    config: dict[str, object] = {"model_type": {
+        "llama": "llama", "qwen2moe": "qwen2_moe", "qwen3moe": "qwen3_moe",
+    }[family]}
     for key, suffix in mapping.items():
         if prefix + suffix in values:
             config[key] = values[prefix + suffix]
     # Vocabulary count is required for architecture normalization. GGUF stores
     # the vocabulary in metadata or in token_embd's second (slow) dimension.
-    embedding = next((tensor for tensor in metadata.tensors if tensor.name == "token_embd.weight"), None)
+    embedding = next((tensor for tensor in tensors if tensor.name == "token_embd.weight"), None)
     if embedding is None or len(embedding.shape) != 2:
         raise UnresolvedMetadata("missing_geometry", "GGUF requires a token_embd.weight matrix")
     if embedding.shape[0] != config.get("hidden_size"):
@@ -273,7 +287,7 @@ def _gguf_config(metadata: GGUFMetadata) -> dict[str, object]:
             raise UnresolvedMetadata("unsupported_attention_geometry", "key/value dimensions differ")
     if prefix + "attention.sliding_window" in values:
         raise UnresolvedMetadata("unsupported_window_layout", "GGUF window needs an explicit per-layer rule")
-    if family == "qwen2moe":
+    if family in ("qwen2moe", "qwen3moe"):
         for key, suffix in (
             ("num_experts", "expert_count"), ("num_experts_per_tok", "expert_used_count"),
             ("moe_intermediate_size", "expert_feed_forward_length"),
@@ -281,6 +295,13 @@ def _gguf_config(metadata: GGUFMetadata) -> dict[str, object]:
         ):
             if prefix + suffix in values:
                 config[key] = values[prefix + suffix]
+        # Qwen3-MoE GGUF uses feed_forward_length for the routed expert width.
+        # Accept the explicit expert-specific key too, but never conflicting widths.
+        if family == "qwen3moe" and "intermediate_size" in config:
+            if ("moe_intermediate_size" in config
+                    and config["moe_intermediate_size"] != config["intermediate_size"]):
+                raise ValidationError("Qwen3-MoE GGUF expert feed-forward lengths disagree")
+            config["moe_intermediate_size"] = config["intermediate_size"]
     return config
 
 
@@ -304,22 +325,100 @@ def _role(name: str) -> str:
     return "unclassified"
 
 
-def normalize_gguf(metadata: GGUFMetadata, *, model_id: str, revision: str,
+def _same_value(left: object, right: object) -> bool:
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, list):
+        return len(left) == len(right) and all(_same_value(a, b) for a, b in zip(left, right))
+    return left == right
+
+
+def _assemble_shards(metadata: GGUFMetadata | list[GGUFMetadata], shard_id: str
+                     ) -> tuple[dict[str, object], list[tuple[GGUFTensor, int, str]], str]:
+    shards = [metadata] if isinstance(metadata, GGUFMetadata) else metadata
+    if not isinstance(shards, list) or not shards:
+        raise UnresolvedMetadata("incomplete_shards", "at least one GGUF shard is required")
+    if len(shards) > 65535:
+        raise GGUFError("GGUF shard count exceeds limit")
+    if len(shards) > 1 and shard_id != "shard-0":
+        raise ValidationError("shard_id override is only supported for a single shard")
+    indexed: dict[int, GGUFMetadata] = {}
+    total_tensors = 0
+    for shard in shards:
+        if not isinstance(shard, GGUFMetadata):
+            raise ValidationError("expected GGUFMetadata for every shard")
+        count = shard.values.get("split.count", 1)
+        if type(count) is not int or count != len(shards):
+            raise UnresolvedMetadata("incomplete_shards", "every split.count must match the supplied shard count")
+        index = shard.values.get("split.no", 0 if len(shards) == 1 else None)
+        if type(index) is not int or not 0 <= index < count:
+            raise UnresolvedMetadata("incomplete_shards", "split.no must cover zero-based shard indices")
+        if index in indexed:
+            raise GGUFError("duplicate GGUF split.no")
+        indexed[index] = shard
+        total_tensors += len(shard.tensors)
+        if total_tensors > MAX_TENSORS:
+            raise GGUFError("combined GGUF tensor count exceeds limit")
+    # Each file was range-checked separately. Offsets are deliberately not joined:
+    # they belong to independent files, each with its own alignment and payload.
+    values: dict[str, object] = {}
+    sources: list[tuple[GGUFTensor, int, str]] = []
+    names: set[str] = set()
+    for index, shard in sorted(indexed.items()):
+        declared_total = shard.values.get("split.tensors.count")
+        if "split.tensors.count" in shard.values and (
+                type(declared_total) is not int or declared_total != total_tensors):
+            raise UnresolvedMetadata("incomplete_shards", "split.tensors.count disagrees with combined inventory")
+        for key, value in shard.values.items():
+            if key in ("split.no", "split.count", "split.tensors.count", "general.alignment"):
+                continue
+            if key in values and not _same_value(values[key], value):
+                raise GGUFError(f"conflicting GGUF shard metadata: {key}")
+            values[key] = value
+        source_id = f"shard-{index}" if len(shards) > 1 else shard_id
+        for tensor in shard.tensors:
+            if tensor.name in names:
+                raise GGUFError("duplicate GGUF tensor name across shards")
+            names.add(tensor.name)
+            sources.append((tensor, shard.alignment, source_id))
+    if len(shards) == 1:
+        digest = shards[0].metadata_digest
+    else:
+        # Stable under caller list order; still only a metadata digest.
+        manifest = [(index, shard.metadata_digest) for index, shard in sorted(indexed.items())]
+        digest = sha256(json.dumps(manifest, separators=(",", ":")).encode("utf-8")).hexdigest()
+    return values, sources, digest
+
+
+def normalize_gguf(metadata: GGUFMetadata | list[GGUFMetadata], *, model_id: str, revision: str,
                    quantization_id: str, artifact_revision: str, artifact_digest: str,
                    shard_id: str = "shard-0") -> tuple[Model, Quantization]:
     """Normalize observed tensors; caller supplies the FULL artifact identity.
 
+    A list must be a complete split set with unique split.no indices and tensor
+    names. Later shards may omit common metadata; any repeated values must agree.
+    Shard IDs derive from split.no, and per-file alignments are preserved. For a
+    split set artifact_digest must identify the full set, supplied by the caller.
     GGUF inventories, not config-derived tensors, determine parameter totals.
     Missing output weights do not create an extra resident tied tensor. Published
     size fields remain null: an observed file size is not a published reference.
     """
-    model = normalize_architecture(_gguf_config(metadata), model_id=model_id,
-                                   revision=revision, metadata_digest=metadata.metadata_digest)
+    values, sources, digest = _assemble_shards(metadata, shard_id)
+    model = normalize_architecture(_gguf_config(values, [source[0] for source in sources]), model_id=model_id,
+                                   revision=revision, metadata_digest=digest)
     tensors: list[Tensor] = []
     storage: list[TensorStorage] = []
     total = active = 0
-    for descriptor in metadata.tensors:
+    for descriptor, alignment, source_id in sources:
         role = _role(descriptor.name)
+        if model.architecture == "qwen3_moe":
+            match = re.fullmatch(r"blk\.(\d+)\.attn_([qk])_norm\.weight", descriptor.name)
+            if match:
+                index = int(match[1])
+                if index >= len(model.layers) or descriptor.shape != (model.layers[index].key_dimension,):
+                    raise ValidationError("Qwen3-MoE GGUF Q/K norm shape must be [head_dim]")
+            if re.fullmatch(r"blk\.\d+\.attn_[qkvo]\.bias", descriptor.name):
+                raise UnresolvedMetadata("unsupported_bias_layout", "Qwen3-MoE requires bias-free projections")
         size = math.prod(descriptor.shape)
         total += size
         if total > MAX_PARAMETERS:
@@ -333,15 +432,17 @@ def normalize_gguf(metadata: GGUFMetadata, *, model_id: str, revision: str,
                 raise ValidationError("GGUF expert tensor shape disagrees with expert_count")
             active += size // layer.expert_count * layer.active_experts
         else:
-            if model.architecture == "qwen2_moe" and (role == "unclassified" or "exps" in descriptor.name):
+            if model.architecture in ("qwen2_moe", "qwen3_moe") and (role == "unclassified" or "exps" in descriptor.name):
                 raise UnresolvedMetadata("unsupported_tensor_role", "cannot determine expert activation for tensor")
             active += size
         tensors.append(Tensor(name=descriptor.name, shape=list(reversed(descriptor.shape)),
                               role=role, tied_to=None))
-        name, block, payload, overhead, plain = _STORAGE[descriptor.ggml_type]
+        if descriptor.ggml_type not in GGML_TYPES:
+            raise GGUFError("unsupported GGML tensor type")
+        name, block, payload, overhead, plain = GGML_TYPES[descriptor.ggml_type]
         storage.append(TensorStorage(tensor_name=descriptor.name, storage_type=name,
                                      block_elements=block, block_bytes=payload, overhead_bytes=overhead,
-                                     alignment_bytes=metadata.alignment, shard_id=shard_id,
+                                     alignment_bytes=alignment, shard_id=source_id,
                                      unquantized=plain))
     model = replace(model, tensors=tensors, total_parameters=total, active_parameters=active)
     quantization = Quantization(schema_version=SCHEMA_VERSION, id=quantization_id, model_id=model_id,
