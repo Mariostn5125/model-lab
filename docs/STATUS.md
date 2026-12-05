@@ -6,6 +6,7 @@
   milestones.
 - Added the standard-library `modellab` package and CLI stubs for `scout`, `fit`,
   `run`, and `report`, available through `python3 -m modellab` and `bin/modellab`.
+  The `fit` stub has since been replaced by the offline command described below.
 - Added one smoke test covering both entry points, help, unfinished commands and
   invalid arguments. Replaced the placeholder gate with unit discovery and a
   syntax check.
@@ -75,35 +76,70 @@
   `unsupported_latent_attention`. Invalid layouts, settings, duplicate indices
   and overflow fail explicitly. This accounts only for KV/state buffers, not
   engine workspace, page-table metadata, MTP additions or device placement.
+- Milestone 9: added `modellab/placement.py` with single-GPU and explicit
+  per-layer placement, routed-expert offload for all layers or an inclusive
+  range, and KV/state placement following each layer's device. Every inventory
+  tensor has exactly one assignment; tied sharing across devices is rejected.
+  GPU budgets remain separate, with reserved margins counted once. Host totals
+  include resident offloaded weights, pinned staging, engine state and loading
+  copies. GPU workspace, allocator, transfer staging and loading allowances are
+  configurable and explicitly uncalibrated. Conservative peaks include both
+  workspace and loading transients; omitted required amounts remain unknown.
+- Added explicit MTP fit settings: enabled state, speculative tokens, destination,
+  head inventory selection or fallback weight bytes, head-KV bytes per sequence,
+  and draft bytes per token/sequence. Inventory heads override fallback weights
+  and are counted once. Disabled MTP retains heads unless engine unloading is
+  explicitly asserted; storage still shared by base tensors stays resident.
+  Enabled MTP reserves speculative slots in the base KV cache too. Unknown head
+  weights/buffers, missing layer geometry and unsupported latent cache rules
+  produce an incomplete verdict, never a pass. Exact budget equality fits;
+  one byte over fails, including host loading peaks.
+- Implemented offline `modellab fit --profile <toml> --gguf <path> [--shard ...]
+  --context N --concurrency N --kv-type f16|q8_0|q4_0 [--kv-value-type ...]
+  [--offload-experts all|none|N-M] [--mtp on|off] [--json]`. It reads metadata
+  only and emits a per-device/host table or structured JSON with components,
+  assignments, assumptions and reasons. Additional flags configure layer splits,
+  per-device allowances, host allowances and explicit MTP byte figures. Full
+  artifact hashes/revisions remain labeled unverified; tensor payloads are not
+  read. Required unspecified allowances yield `incomplete`. For example,
+  `--workspace-bytes gpu-0=0 --allocator-bytes gpu-0=0 --host-engine-bytes 0`
+  explicitly asserts zero overhead for a synthetic single-GPU test. These zeros
+  are not measured engine defaults. Exit codes: 0 fits, 1 does not fit, 2 invalid
+  input, 3 incomplete. See `modellab fit --help` for all options.
 - Unknown architectures and missing geometry raise `UnresolvedMetadata` with a
-  reason. Nonzero MTP counts are recognized but remain unresolved because the
-  supported base rules do not define fork-specific MTP tensor layouts. GGUF
+  reason. Native nonzero MTP metadata counts still require fork-specific reader
+  rules; the CLI returns incomplete for these layouts even with MTP disabled.
+  The placement API accounts explicit MTP inventories/byte figures without
+  inventing architecture geometry. GGUF
   per-layer window rules, IQ* and other unlisted storage types, and big-endian
   files remain outside the supported subset. No invented
   geometry, quantization or published-size references are produced.
-- Verified `./check.sh`: all 83 tests pass, including hand-computed mixed-type
+- Verified `./check.sh`: all 104 tests pass, including hand-computed mixed-type
   weights (K-quants and BF16), shared/unshared ties, split GGUF inventories,
   Qwen3-MoE geometry, exact KV cache types/mixed types, GQA/MQA, window reclamation,
   recurrent state, allocation/page rounding, concurrency and byte alignment.
   Tests also cover incomplete/unsupported cache geometry, generated no-payload
-  reads, adversarial bounds, record round trips and hardware profiles. Syntax
-  compilation passes. Domain records and CLI behavior remain unchanged.
+  reads, adversarial bounds, record round trips and hardware profiles. New cases
+  cover tensor conservation, uneven GPU placement, host offload peaks, MTP
+  on/off/unloading, exact and one-byte-over budgets, incomplete verdicts, and
+  generated-GGUF CLI runs through both entry points. Syntax compilation passes.
+  Domain records and the scout/run/report stubs remain unchanged.
   No new dependencies were added or installed; no downloads were performed.
 
 ## Next
 
-- Implement published-size validation (milestone 7) and placement/offload fit
-  (milestone 9). Milestones 2–6 and 8 are complete for the documented metadata
+- Implement published-size validation (milestone 7). Milestones 2–6, 8 and 9
+  are complete for the documented metadata and explicit engine-assumption
   subset. Cross-check the expanded GGML table against upstream during coordinator
   review. Add explicit rules and synthetic fixtures
   before supporting more architectures, storage types or MTP layouts.
 - Implement engine adapters, reproducible evaluation, cached scouting and reports
-  following milestones 10–18. Commands currently fail explicitly after parsing;
-  no discovery, fit calculation, evaluation or report generation is implemented.
+  following milestones 10–18. `fit` is available; scout/run/report still fail
+  explicitly after parsing and do not perform discovery, evaluation or reporting.
 - Add reviewed published-size golden records before claiming validated fit math.
 
 ## Blocked
 
-Nothing for milestone 8's supported subset. Later work needs reviewed public
+Nothing for milestone 9's supported subset. Later work needs reviewed public
 size references and hardware calibration; coding evaluation requires an isolation
 backend. No new dependencies were added or installed.

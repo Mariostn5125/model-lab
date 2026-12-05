@@ -1,0 +1,165 @@
+"""Offline CLI integration using generated GGUF files and synthetic profiles."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from tests.test_metadata_gguf import dense_entries, dense_file, gguf
+from tests.test_qwen3_metadata import qwen3_entries
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class FitCliTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = TemporaryDirectory(prefix="fit-cli-", dir=ROOT / "tests")
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.profile = self.directory / "hardware.toml"
+        self.profile_text = (ROOT / "tests" / "fixtures" / "hardware.toml").read_text(encoding="utf-8")
+        self.profile.write_text(self.profile_text, encoding="utf-8")
+        self.gguf = self.directory / "synthetic.gguf"
+        self.gguf.write_bytes(dense_file().data)
+        self.complete = ["--workspace-bytes", "gpu-0=0", "--allocator-bytes", "gpu-0=0", "--host-engine-bytes", "0"]
+
+    def run_fit(self, *extra: str, launcher: bool = False) -> subprocess.CompletedProcess[str]:
+        entry = [str(ROOT / "bin" / "modellab")] if launcher else [sys.executable, "-m", "modellab"]
+        return subprocess.run([*entry, "fit", "--profile", str(self.profile), "--gguf", str(self.gguf),
+                               "--context", "3", "--concurrency", "1", "--kv-type", "f16", *extra],
+                              cwd=ROOT, capture_output=True, text=True, check=False)
+
+    def test_json_and_table_with_exact_bytes(self) -> None:
+        result = self.run_fit(*self.complete, "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["decision"], "fits")
+        self.assertEqual(report["calibration"], "uncalibrated")
+        self.assertEqual(len(report["assignments"]), 4)
+        gpu = report["devices"]["gpu-0"]
+        self.assertEqual(gpu["components_bytes"]["weights_bytes"], 1504)
+        self.assertEqual(gpu["components_bytes"]["kv_bytes"], 192)
+        self.assertEqual(gpu["required_bytes"], 2208)
+        self.assertEqual(gpu["remaining_bytes"], 1888)
+        self.assertTrue(any("unverified" in text for text in report["assumptions"]))
+        table = self.run_fit(*self.complete, launcher=True)
+        self.assertEqual(table.returncode, 0, table.stderr)
+        for expected in ("gpu-0", "host", "Remaining", "uncalibrated", "1888"):
+            self.assertIn(expected, table.stdout)
+
+    def test_default_unknown_allowances_are_incomplete(self) -> None:
+        result = self.run_fit("--json")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["decision"], "incomplete")
+        self.assertIsNone(report["devices"]["gpu-0"]["remaining_bytes"])
+        self.assertIsNone(report["devices"]["host"]["peak_bytes"])
+        self.assertTrue(any("workspace_bytes" in reason for reason in report["reasons"]))
+
+    def test_exact_budget_and_one_byte_over_exit_codes(self) -> None:
+        for budget, code, remaining in ((2208, 0, 0), (2207, 1, -1)):
+            with self.subTest(budget=budget):
+                self.profile.write_text(self.profile_text.replace("usable_vram_bytes = 4096", f"usable_vram_bytes = {budget}"), encoding="utf-8")
+                result = self.run_fit(*self.complete, "--json")
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["devices"]["gpu-0"]["remaining_bytes"], remaining)
+
+    def test_mixed_cache_types(self) -> None:
+        entries = [(key, tag, 1 if key in ("llama.attention.head_count", "llama.attention.head_count_kv") else value)
+                   for key, tag, value in dense_entries()]
+        self.gguf.write_bytes(gguf(entries, [("token_embd.weight", (32, 8), 1, 0)]).data)
+        result = self.run_fit(*self.complete, "--kv-type", "q8_0", "--kv-value-type", "q4_0", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        parts = json.loads(result.stdout)["devices"]["gpu-0"]["components_bytes"]
+        self.assertEqual(parts["weights_bytes"], 512)
+        self.assertEqual(parts["kv_bytes"], 156)
+
+    def test_multiple_shards_and_incomplete_set(self) -> None:
+        common = [("split.count", 2, 2), ("split.tensors.count", 5, 2)]
+        self.gguf.write_bytes(gguf(dense_entries() + common + [("split.no", 2, 0)],
+                                  [("token_embd.weight", (32, 8), 1, 0)]).data)
+        second = self.directory / "second.gguf"
+        second.write_bytes(gguf(common + [("split.no", 2, 1)], [("output_norm.weight", (32,), 0, 0)]).data)
+        missing = self.run_fit(*self.complete, "--json")
+        self.assertEqual(missing.returncode, 3, missing.stderr)
+        self.assertIn("incomplete_shards", json.loads(missing.stdout)["reasons"][0])
+        result = self.run_fit(*self.complete, "--shard", str(second), "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["devices"]["gpu-0"]["required_bytes"], 1344)
+        self.assertEqual(len(report["assignments"]), 2)
+
+    def test_expert_offload_host_peak(self) -> None:
+        self.profile.write_text(self.profile_text.replace("host_ram_budget_bytes = 8192", "host_ram_budget_bytes = 16384"), encoding="utf-8")
+        self.gguf.write_bytes(gguf(qwen3_entries(), [
+            ("token_embd.weight", (32, 2), 30, 0),
+            ("blk.0.ffn_down_exps.weight", (256, 32, 2), 12, 128),
+            ("output_norm.weight", (32,), 30, 9344),
+        ]).data)
+        result = self.run_fit(*self.complete, "--context", "2", "--offload-experts", "all",
+                              "--host-pinned-bytes", "16", "--host-loading-bytes", "32",
+                              "--gpu-staging-bytes", "gpu-0=8", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["devices"]["host"]["peak_bytes"], 9264)
+        self.assertEqual(report["devices"]["gpu-0"]["required_bytes"], 840)
+        self.assertEqual(sum(item["device"] == "host" for item in report["assignments"]), 1)
+
+    def test_mtp_supplied_bytes_on_off_and_unknown(self) -> None:
+        unknown = self.run_fit(*self.complete, "--mtp", "on", "--json")
+        self.assertEqual(unknown.returncode, 3, unknown.stderr)
+        result = self.run_fit(*self.complete, "--mtp", "on", "--speculative-tokens", "2",
+                              "--mtp-weight-bytes", "20", "--mtp-head-kv-bytes", "30",
+                              "--mtp-draft-bytes-per-token", "4", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["kv_context_tokens"], 5)
+        self.assertEqual(report["devices"]["gpu-0"]["required_bytes"], 2394)
+        for extra, weight in (([], 20), (["--unload-mtp-heads"], 0)):
+            with self.subTest(extra=extra):
+                off = self.run_fit(*self.complete, "--mtp", "off", "--mtp-weight-bytes", "20", *extra, "--json")
+                self.assertEqual(off.returncode, 0, off.stderr)
+                self.assertEqual(json.loads(off.stdout)["devices"]["gpu-0"]["components_bytes"]["mtp_extra_weights_bytes"], weight)
+
+    def test_explicit_two_gpu_layer_split_and_overlap_error(self) -> None:
+        second_gpu = "[[gpus]]" + self.profile_text.split("[[gpus]]")[1].replace('id = "gpu-0"', 'id = "gpu-1"')
+        self.profile.write_text(self.profile_text + "\n" + second_gpu, encoding="utf-8")
+        extra = [*self.complete, "--workspace-bytes", "gpu-1=0", "--allocator-bytes", "gpu-1=0"]
+        result = self.run_fit(*extra, "--layer-device", "0=gpu-1", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["devices"]["gpu-0"]["peak_bytes"], 928)
+        self.assertEqual(report["devices"]["gpu-1"]["peak_bytes"], 768)
+        bad = self.run_fit(*extra, "--layer-device", "0=gpu-1", "--layer-device", "0=gpu-0")
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("overlap", bad.stderr)
+
+    def test_unresolved_metadata_and_bad_inputs_have_no_tracebacks(self) -> None:
+        for arguments in (("--context", "-1"), ("--concurrency", "0"),
+                          ("--workspace-bytes", "gpu-0=invalid"), ("--workspace-bytes", "absent=0"),
+                          ("--offload-experts", "5-6"), ("--device", "absent")):
+            with self.subTest(arguments=arguments):
+                result = self.run_fit(*self.complete, *arguments)
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn("Traceback", result.stderr)
+        self.gguf.write_bytes(b"GGUF")
+        broken = self.run_fit(*self.complete, "--json")
+        self.assertEqual(broken.returncode, 2)
+        self.assertIn("truncated", broken.stderr)
+        self.gguf.write_bytes(gguf([("general.architecture", 8, "synthetic-unknown")],
+                                  [("token_embd.weight", (32, 8), 1, 0)]).data)
+        unknown = self.run_fit(*self.complete, "--json")
+        self.assertEqual(unknown.returncode, 3, unknown.stderr)
+        report = json.loads(unknown.stdout)
+        self.assertIn("unsupported_architecture", report["reasons"][0])
+        self.assertTrue(all(item["remaining_bytes"] is None for item in report["devices"].values()))
+        # A recognized base architecture with an unknown native MTP layout must
+        # not be made to pass by ignoring its head metadata, even with MTP off.
+        self.gguf.write_bytes(gguf(dense_entries() + [("llama.nextn_predict_layers", 4, 1)],
+                                  [("token_embd.weight", (32, 8), 1, 0)]).data)
+        native_mtp = self.run_fit(*self.complete, "--mtp", "off", "--json")
+        self.assertEqual(native_mtp.returncode, 3, native_mtp.stderr)
+        self.assertIn("unsupported_mtp_layout", json.loads(native_mtp.stdout)["reasons"][0])
