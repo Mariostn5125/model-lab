@@ -1,0 +1,157 @@
+{
+  "Model": {
+    "schema_version": 1,
+    "id": "synthetic-model",
+    "architecture": "synthetic-transformer",
+    "revision": "synthetic-model-v1",
+    "metadata_digest": "synthetic-metadata-digest",
+    "tensors": [
+      {"name": "embedding", "shape": [32, 16], "role": "embedding", "tied_to": null},
+      {"name": "output", "shape": [32, 16], "role": "projection", "tied_to": "embedding"}
+    ],
+    "total_parameters": 512,
+    "active_parameters": 512,
+    "layers": [
+      {
+        "index": 0,
+        "kind": "full_attention",
+        "kv_heads": 2,
+        "key_dimension": 8,
+        "value_dimension": 8,
+        "sliding_window_tokens": null,
+        "latent_dimension": null,
+        "recurrent_state_bytes": null,
+        "expert_count": 0,
+        "active_experts": 0
+      }
+    ],
+    "context_limit_tokens": 8192,
+    "mtp_head_count": 0
+  },
+  "Quantization": {
+    "schema_version": 1,
+    "id": "synthetic-quantization",
+    "model_id": "synthetic-model",
+    "artifact_digest": "synthetic-artifact-digest",
+    "revision": "synthetic-quantization-v1",
+    "tensors": [
+      {
+        "tensor_name": "embedding",
+        "storage_type": "synthetic-block",
+        "block_elements": 16,
+        "block_bytes": 8,
+        "overhead_bytes": 2,
+        "alignment_bytes": 32,
+        "shard_id": "shard-0",
+        "unquantized": false
+      },
+      {
+        "tensor_name": "output",
+        "storage_type": "f16",
+        "block_elements": 1,
+        "block_bytes": 2,
+        "overhead_bytes": 0,
+        "alignment_bytes": 32,
+        "shard_id": "shard-1",
+        "unquantized": true
+      }
+    ],
+    "published_tensor_bytes": null,
+    "published_file_bytes": null
+  },
+  "Engine": {
+    "schema_version": 1,
+    "id": "synthetic-engine",
+    "family": "llama.cpp",
+    "revision": "synthetic-fork-v1",
+    "build_revision": "synthetic-build-v1",
+    "binary_digest": "synthetic-binary-digest",
+    "server_fingerprint": null,
+    "backend": "cuda",
+    "build_options": {"synthetic_option": "enabled"},
+    "device_constraints": ["sm_70"],
+    "supported_architectures": ["synthetic-transformer"],
+    "quantizations": ["synthetic-block", "f16"],
+    "cache_types": ["f16", "q8_0", "q4_0"],
+    "supports_expert_offload": true,
+    "supports_mtp": true,
+    "mtp_controls": {"head_count": "1"}
+  },
+  "HardwareProfile": {
+    "schema_version": 1,
+    "id": "synthetic-hardware",
+    "host_ram_budget_bytes": 68719476736,
+    "os_requirements": ["linux"],
+    "backend_requirements": ["cuda"],
+    "interconnect": "pcie",
+    "placement_policy": "single_gpu",
+    "gpus": [
+      {
+        "id": "gpu-0",
+        "model": "Synthetic GPU",
+        "usable_vram_bytes": 17179869184,
+        "reserved_margin_bytes": 1073741824,
+        "architecture_constraints": ["sm_70"],
+        "cuda_target": "12.9"
+      }
+    ]
+  },
+  "Run": {
+    "schema_version": 1,
+    "id": "synthetic-run",
+    "model_id": "synthetic-model",
+    "quantization_id": "synthetic-quantization",
+    "engine_id": "synthetic-engine",
+    "hardware_profile_id": "synthetic-hardware",
+    "settings": {
+      "context_tokens": 8192,
+      "output_tokens": 128,
+      "concurrency": 1,
+      "key_cache_type": "q8_0",
+      "value_cache_type": "q4_0",
+      "mtp_enabled": false,
+      "engine_options": {}
+    },
+    "seed": 7,
+    "suite_version": "synthetic-suite-v1",
+    "repeat_count": 3,
+    "created_at_ns": 1000000000,
+    "started_at_ns": 2000000000,
+    "ended_at_ns": 3000000000,
+    "status": "complete",
+    "manifest_id": "synthetic-manifest"
+  },
+  "Result": {
+    "schema_version": 1,
+    "id": "synthetic-result",
+    "run_id": "synthetic-run",
+    "case_group_id": "synthetic-speed-group",
+    "settings": {
+      "context_tokens": 8192,
+      "output_tokens": 128,
+      "concurrency": 1,
+      "key_cache_type": "q8_0",
+      "value_cache_type": "q4_0",
+      "mtp_enabled": false,
+      "engine_options": {}
+    },
+    "status": "complete",
+    "sample_count": 3,
+    "metrics": {
+      "decode": {"unit": "tokens/s", "value": 12.5, "uncertainty": 0.5},
+      "elapsed": {"unit": "ns", "value": 1234567890123456789, "uncertainty": 100},
+      "memory": {"unit": "bytes", "value": 2048, "uncertainty": null}
+    },
+    "fit": {
+      "gpus": {
+        "gpu-0": {
+          "persistent_bytes": 1024,
+          "peak_bytes": 2048,
+          "components_bytes": {"weights": 768, "cache": 256}
+        }
+      },
+      "host": {"persistent_bytes": 512, "peak_bytes": 1024, "components_bytes": {"weights": 512}}
+    },
+    "reason_code": null
+  }
+}

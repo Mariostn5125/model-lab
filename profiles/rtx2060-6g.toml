@@ -1,0 +1,17 @@
+# Synthetic example; host RAM and VRAM budgets are placeholders, not measurements.
+# usable_vram_bytes includes the margin; subtract it once for workload capacity.
+schema_version = 1
+id = "rtx2060-6g"
+host_ram_budget_bytes = 34359738368 # Placeholder: 32 GiB.
+os_requirements = ["linux"]
+backend_requirements = ["cuda"]
+interconnect = "pcie"
+placement_policy = "single_gpu"
+
+[[gpus]]
+id = "gpu-0"
+model = "RTX 2060 6 GB"
+usable_vram_bytes = 6442450944 # Placeholder: 6 GiB before reserve.
+reserved_margin_bytes = 536870912 # Placeholder: 512 MiB.
+architecture_constraints = ["sm_75"]
+cuda_target = "12.9" # Example runtime target; engine support must be verified.

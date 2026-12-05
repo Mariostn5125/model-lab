@@ -1,0 +1,17 @@
+# Synthetic example; host RAM and VRAM budgets are placeholders, not measurements.
+# usable_vram_bytes includes the margin; subtract it once for workload capacity.
+schema_version = 1
+id = "v100-32g-pcie"
+host_ram_budget_bytes = 137438953472 # Placeholder: 128 GiB.
+os_requirements = ["linux"]
+backend_requirements = ["cuda"]
+interconnect = "pcie"
+placement_policy = "single_gpu"
+
+[[gpus]]
+id = "gpu-0"
+model = "Tesla V100 32 GB PCIe"
+usable_vram_bytes = 34359738368 # Placeholder: 32 GiB before reserve.
+reserved_margin_bytes = 2147483648 # Placeholder: 2 GiB.
+architecture_constraints = ["sm_70"]
+cuda_target = "12.9" # Required target; verify the selected fork/build separately.

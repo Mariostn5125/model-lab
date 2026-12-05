@@ -1,0 +1,16 @@
+# Synthetic test fixture; all byte budgets are placeholders.
+schema_version = 1
+id = "synthetic-profile"
+host_ram_budget_bytes = 8192
+os_requirements = ["synthetic-os"]
+backend_requirements = ["synthetic-backend"]
+interconnect = "synthetic-interconnect"
+placement_policy = "explicit_per_device"
+
+[[gpus]]
+id = "gpu-0"
+model = "Synthetic GPU"
+usable_vram_bytes = 4096
+reserved_margin_bytes = 512
+architecture_constraints = ["synthetic-architecture"]
+cuda_target = "12.9"

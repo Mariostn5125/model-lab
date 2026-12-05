@@ -1,0 +1,17 @@
+# Synthetic example; host RAM and VRAM budgets are placeholders, not measurements.
+# usable_vram_bytes includes the margin; subtract it once for workload capacity.
+schema_version = 1
+id = "rtx3080-20g"
+host_ram_budget_bytes = 68719476736 # Placeholder: 64 GiB.
+os_requirements = ["linux"]
+backend_requirements = ["cuda"]
+interconnect = "pcie"
+placement_policy = "single_gpu"
+
+[[gpus]]
+id = "gpu-0"
+model = "RTX 3080 20 GB"
+usable_vram_bytes = 21474836480 # Placeholder: 20 GiB before reserve.
+reserved_margin_bytes = 1073741824 # Placeholder: 1 GiB.
+architecture_constraints = ["sm_86"]
+cuda_target = "12.9" # Example runtime target; engine support must be verified.

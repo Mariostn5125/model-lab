@@ -1,0 +1,26 @@
+# Synthetic example; all RAM/VRAM budgets and placement are placeholders.
+# usable_vram_bytes includes the margin; subtract it once for each device.
+# Separate per-device budgets do not imply engines can pool or split these GPUs.
+schema_version = 1
+id = "mixed-v100-rtx4080super"
+host_ram_budget_bytes = 137438953472 # Placeholder: 128 GiB shared host budget.
+os_requirements = ["linux"]
+backend_requirements = ["cuda"]
+interconnect = "pcie"
+placement_policy = "explicit_per_device"
+
+[[gpus]]
+id = "gpu-0"
+model = "Tesla V100 32 GB PCIe"
+usable_vram_bytes = 34359738368 # Placeholder: 32 GiB before reserve.
+reserved_margin_bytes = 2147483648 # Placeholder: 2 GiB.
+architecture_constraints = ["sm_70"]
+cuda_target = "12.9" # Required target; verify the selected fork/build separately.
+
+[[gpus]]
+id = "gpu-1"
+model = "RTX 4080 SUPER 16 GB"
+usable_vram_bytes = 17179869184 # Placeholder: 16 GiB before reserve.
+reserved_margin_bytes = 1073741824 # Placeholder: 1 GiB.
+architecture_constraints = ["sm_89"]
+cuda_target = "12.9" # Example runtime target; engine support must be verified.
