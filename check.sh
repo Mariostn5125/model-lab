@@ -1,4 +1,5 @@
 #!/bin/sh
-# The gate for every change. The first task replaces this with the real checks (tests, lint, types).
 set -e
-echo "check.sh: no checks yet"
+cd "$(dirname "$0")"
+python3 -m unittest discover -v
+python3 -m compileall -q modellab tests bin/modellab

@@ -19,4 +19,18 @@ For a given model, quantization and engine it answers three questions:
 
 Test cases in this repository are synthetic. Real evaluation data stays outside the repository and is passed in at run time; only aggregate scores are written back.
 
-Status: planned. See `docs/`.
+## Development
+
+Requires Python 3.12. No installation or third-party dependencies are needed.
+
+```sh
+python3 -m modellab --help
+./bin/modellab fit --help
+./check.sh
+```
+
+Add this checkout's `bin` directory to your shell's `PATH` to invoke `modellab`
+directly. The four subcommands currently provide help and exit with an explicit
+not-implemented error when invoked; they do not perform model work yet.
+
+See [the build plan](docs/DESIGN.md) and [current status](docs/STATUS.md).
