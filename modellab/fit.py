@@ -1,4 +1,4 @@
-"""Pure tensor weight accounting, without KV cache, runtime overhead or placement.
+"""Pure weight, KV cache and recurrent-state accounting, without placement.
 
 Domain shapes use logical order: the LAST dimension is the contiguous row width.
 Each row must contain whole quantization blocks. Padding is an independent
@@ -11,7 +11,7 @@ this padding; they include block scales and other quantization overhead.
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-from modellab.domain import Tensor, TensorStorage, ValidationError
+from modellab.domain import CacheType, Layer, LayerKind, Tensor, TensorStorage, ValidationError
 from modellab.metadata.gguf import GGML_TYPES
 
 
@@ -173,3 +173,224 @@ def account_weights(tensors: Sequence[Tensor], storage: Sequence[TensorStorage],
         by_role[weight.role] = _add(by_role.get(weight.role, WeightBytes()), weight.bytes)
         by_shard[weight.shard_id] = _add(by_shard.get(weight.shard_id, WeightBytes()), weight.bytes)
     return WeightReport(tuple(weights), total, by_role, by_shard)
+
+
+class UnsupportedCacheError(ValidationError):
+    """An explicit unsupported cache layout, rather than a guessed estimate."""
+
+    def __init__(self, reason: str, detail: str) -> None:
+        self.reason = reason
+        super().__init__(f"{reason}: {detail}")
+
+
+@dataclass(frozen=True)
+class LayerKV:
+    """Byte fields include all sequences; token slots are per sequence.
+
+    Key/value bytes include quantization overhead, but exclude buffer alignment.
+    Padding is the sum of separate K, V and state buffer alignment, per sequence.
+    Missing geometry leaves ALL byte fields null, never a partial layer total.
+    """
+
+    layer_index: int
+    kind: LayerKind
+    retained_tokens: int | None
+    allocated_tokens: int | None
+    key_bytes: int | None
+    value_bytes: int | None
+    recurrent_bytes: int | None
+    padding_bytes: int | None
+    total_bytes: int | None
+    reasons: tuple[str, ...] = ()
+
+    @property
+    def complete(self) -> bool:
+        return self.total_bytes is not None
+
+
+@dataclass(frozen=True)
+class KVReport:
+    requested_context_tokens: int
+    allocated_context_tokens: int  # Allocation target BEFORE window/page rounding.
+    concurrency: int
+    key_cache_type: CacheType
+    value_cache_type: CacheType
+    page_size_tokens: int
+    alignment_bytes: int
+    reclaims_window: bool
+    layers: tuple[LayerKV, ...]
+    total_bytes: int | None
+    assumptions: list[str]
+    reasons: list[str]
+
+    @property
+    def complete(self) -> bool:
+        return self.total_bytes is not None
+
+
+def _cache_integer(value: int, name: str, *, minimum: int = 0) -> None:
+    if type(value) is not int or not minimum <= value <= MAX_BYTES:
+        raise ValidationError(f"{name}: expected an integer in [{minimum}, {MAX_BYTES}]")
+
+
+def _cache_type(value: CacheType | str) -> CacheType:
+    try:
+        return CacheType(value)
+    except (ValueError, TypeError) as error:
+        raise UnsupportedCacheError("unsupported_cache_type", "supported cache types are f16, q8_0 and q4_0") from error
+
+
+def _cache_product(*values: int) -> int:
+    result = 1
+    for value in values:
+        if value == 0:
+            return 0
+        if result > MAX_BYTES // value:
+            raise ValidationError("cache byte count overflow")
+        result *= value
+    return result
+
+
+def _cache_sum(values: Sequence[int]) -> int:
+    total = sum(values)
+    if total > MAX_BYTES:
+        raise ValidationError("cache byte count overflow")
+    return total
+
+
+def _cache_round_up(value: int, multiple: int) -> int:
+    result = (value + multiple - 1) // multiple * multiple
+    if result > MAX_BYTES:
+        raise ValidationError("cache allocation rounding overflow")
+    return result
+
+
+def _cache_buffer(slots: int, heads: int, dimension: int, cache_type: CacheType,
+                  *, layer_index: int, side: str) -> int:
+    # One row per token and KV head, with dimension as the contiguous axis.
+    # Do not silently flatten heads or pad a quantization row to make it fit.
+    _, block, payload, overhead, _ = next(layout for layout in GGML_TYPES.values() if layout[0] == cache_type.value)
+    if dimension % block:
+        raise ValidationError(f"layer {layer_index}: {side}_dimension must be divisible by {cache_type.value} block size {block}")
+    return _cache_product(slots, heads, dimension // block, payload + overhead)
+
+
+def _layer_kv(layer: Layer, *, allocation: int, concurrency: int,
+              key_type: CacheType, value_type: CacheType, page_size: int,
+              alignment: int, reclaims_window: bool) -> LayerKV:
+    if layer.kind == LayerKind.LATENT_ATTENTION:
+        raise UnsupportedCacheError("unsupported_latent_attention", f"layer {layer.index} needs an explicit latent cache rule")
+    missing: list[str] = []
+    retained: int | None = 0
+    slots: int | None = 0
+    key = value = state = 0
+    if layer.kind == LayerKind.RECURRENT:
+        if layer.recurrent_state_bytes is None:
+            missing.append("recurrent_state_bytes")
+        else:
+            _cache_integer(layer.recurrent_state_bytes, f"layer {layer.index}.recurrent_state_bytes")
+            state = layer.recurrent_state_bytes
+    else:
+        geometry = {"kv_heads": layer.kv_heads, "key_dimension": layer.key_dimension,
+                    "value_dimension": layer.value_dimension}
+        for name, size in geometry.items():
+            if size is None:
+                missing.append(name)
+            else:
+                _cache_integer(size, f"layer {layer.index}.{name}", minimum=1)
+        retained = allocation
+        if layer.kind == LayerKind.SLIDING_ATTENTION:
+            window = layer.sliding_window_tokens
+            if window is not None:
+                _cache_integer(window, f"layer {layer.index}.sliding_window_tokens", minimum=1)
+            if reclaims_window:
+                if window is None:
+                    missing.append("sliding_window_tokens")
+                    retained = None
+                else:
+                    retained = min(allocation, window)
+        slots = _cache_round_up(retained, page_size) if retained is not None else None
+        if not missing:
+            assert slots is not None and layer.kv_heads is not None
+            assert layer.key_dimension is not None and layer.value_dimension is not None
+            key = _cache_buffer(slots, layer.kv_heads, layer.key_dimension, key_type,
+                                layer_index=layer.index, side="key")
+            value = _cache_buffer(slots, layer.kv_heads, layer.value_dimension, value_type,
+                                  layer_index=layer.index, side="value")
+    if missing:
+        reason = f"missing_geometry: layer {layer.index} requires {', '.join(missing)}"
+        return LayerKV(layer.index, layer.kind, retained, slots, None, None, None, None, None, (reason,))
+    # Recurrent state is already bytes/sequence, independent of context and cache
+    # types. Align each separate buffer BEFORE scaling by sequence count.
+    padding = sum(_cache_round_up(size, alignment) - size for size in (key, value, state))
+    components = tuple(_cache_product(size, concurrency) for size in (key, value, state, padding))
+    return LayerKV(layer.index, layer.kind, retained, slots, *components, _cache_sum(components))
+
+
+def account_kv(layers: Sequence[Layer], *, requested_context_tokens: int,
+               allocated_context_tokens: int | None = None, concurrency: int = 1,
+               key_cache_type: CacheType | str = CacheType.F16,
+               value_cache_type: CacheType | str = CacheType.F16,
+               page_size_tokens: int = 1, alignment_bytes: int = 1,
+               reclaims_window: bool = False) -> KVReport:
+    """Account independent K/V buffers and recurrent state for the supplied layers.
+
+    Without an allocated_context_tokens override, allocation tracks the requested
+    context. With an override, it models a configured/preallocated capacity and
+    must cover the request. Both values are per sequence, before page rounding;
+    actual slots appear in LayerKV.allocated_tokens. Window reclamation caps the
+    allocation target BEFORE rounding up to page_size_tokens (so a partial last
+    page may exceed the window). No token-page sharing across sequences is assumed.
+
+    A missing window is irrelevant when reclamation is disabled: full allocation
+    remains a conservative, complete estimate. Other required missing geometry,
+    or an empty layer inventory, produces an incomplete report with total_bytes
+    set to None. Known layers retain their breakdowns, but no partial sum is
+    presented as the total. Latent attention raises UnsupportedCacheError.
+
+    Rows of quantized K/V must each contain whole GGML blocks. alignment_bytes
+    rounds each sequence's K, V or recurrent buffer separately; its default of 1
+    adds no byte padding. Engine support for types, layout, allocation policy and
+    reclamation must be confirmed by the caller. This is not a full VRAM estimate.
+    """
+    _cache_integer(requested_context_tokens, "requested_context_tokens")
+    allocation = requested_context_tokens if allocated_context_tokens is None else allocated_context_tokens
+    _cache_integer(allocation, "allocated_context_tokens")
+    if allocation < requested_context_tokens:
+        raise ValidationError("allocated_context_tokens must cover requested_context_tokens")
+    _cache_integer(concurrency, "concurrency", minimum=1)
+    _cache_integer(page_size_tokens, "page_size_tokens", minimum=1)
+    _cache_integer(alignment_bytes, "alignment_bytes", minimum=1)
+    if type(reclaims_window) is not bool:
+        raise ValidationError("reclaims_window: expected a boolean")
+    key_type, value_type = _cache_type(key_cache_type), _cache_type(value_cache_type)
+    indices: set[int] = set()
+    for layer in layers:
+        layer.__post_init__()
+        if layer.index in indices:
+            raise ValidationError("duplicate layer index in cache inventory")
+        indices.add(layer.index)
+    results = tuple(_layer_kv(layer, allocation=allocation, concurrency=concurrency,
+                              key_type=key_type, value_type=value_type, page_size=page_size_tokens,
+                              alignment=alignment_bytes, reclaims_window=reclaims_window)
+                    for layer in sorted(layers, key=lambda item: item.index))
+    reasons = [reason for result in results for reason in result.reasons]
+    if not results:
+        reasons.append("missing_geometry: no layers supplied")
+    total = None if reasons else _cache_sum([result.total_bytes for result in results if result.total_bytes is not None])
+    assumptions = [
+        f"Allocation target is {allocation} tokens per sequence before page/window rounding; requested context is {requested_context_tokens}.",
+        "Allocation follows requested context." if allocated_context_tokens is None else
+        "An explicit allocation target models configured/preallocated capacity.",
+        f"Each of {concurrency} sequences owns independent buffers; no prefix or page sharing is assumed.",
+        f"Attention slots round up to multiples of {page_size_tokens} after any window cap.",
+        f"Key cache is {key_type.value}; value cache is {value_type.value}; engine support is assumed by the caller.",
+        "Each token/KV-head row is contiguous in head dimension; GGML block overhead is included; no implicit row padding or transposition.",
+        f"K, V and recurrent buffers align separately per sequence to {alignment_bytes} bytes; padding is reported separately.",
+        "Sliding windows are reclaimed and capped at the supplied window." if reclaims_window else
+        "Sliding windows are not reclaimed; their layers retain full allocation even if window size is unknown.",
+        "Recurrent state is supplied bytes per sequence and does not scale with context; zero requested tokens still reserve that state.",
+        "Totals cover only KV/state buffers; weights, MTP additions, page-table metadata, workspace and placement are excluded.",
+    ]
+    return KVReport(requested_context_tokens, allocation, concurrency, key_type, value_type,
+                    page_size_tokens, alignment_bytes, reclaims_window, results, total, assumptions, reasons)

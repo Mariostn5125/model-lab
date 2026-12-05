@@ -59,23 +59,41 @@
   shapes, formats and alignment; owner bytes are attributed once and aliases
   remain visible with zero contributions. Missing/duplicate storage, invalid
   rows, unknown layouts, bad ties and arithmetic overflow fail clearly.
+- Milestone 8: added pure `account_kv` in `modellab/fit.py`, using the existing
+  GGML layouts for independent f16/q8_0/q4_0 key and value buffers. Reports expose
+  per-layer and total bytes, assumptions, requested context, allocation target,
+  and actual page-rounded slots per layer. GQA/MQA use KV heads; independent
+  sequence buffers scale with concurrency. K/V quantization rows must contain
+  whole blocks; optional byte alignment applies separately to each buffer and
+  sequence, with padding reported separately.
+- Sliding windows reduce retention only with explicit `reclaims_window=True`;
+  the window cap is applied before token-page rounding. Otherwise these layers
+  retain full allocation. Recurrent state uses supplied bytes per sequence and
+  never scales with context. Missing required geometry or an empty layer list
+  produces an incomplete report with null bytes for unknown layers and a null
+  overall total. Latent attention raises `UnsupportedCacheError` with reason
+  `unsupported_latent_attention`. Invalid layouts, settings, duplicate indices
+  and overflow fail explicitly. This accounts only for KV/state buffers, not
+  engine workspace, page-table metadata, MTP additions or device placement.
 - Unknown architectures and missing geometry raise `UnresolvedMetadata` with a
   reason. Nonzero MTP counts are recognized but remain unresolved because the
   supported base rules do not define fork-specific MTP tensor layouts. GGUF
   per-layer window rules, IQ* and other unlisted storage types, and big-endian
   files remain outside the supported subset. No invented
   geometry, quantization or published-size references are produced.
-- Verified `./check.sh`: all 67 tests pass, including hand-computed mixed-type
+- Verified `./check.sh`: all 83 tests pass, including hand-computed mixed-type
   weights (K-quants and BF16), shared/unshared ties, split GGUF inventories,
-  Qwen3-MoE geometry, generated no-payload-read fixtures, adversarial bounds and
-  invalid-input cases, record round trips and hardware profiles. Syntax
+  Qwen3-MoE geometry, exact KV cache types/mixed types, GQA/MQA, window reclamation,
+  recurrent state, allocation/page rounding, concurrency and byte alignment.
+  Tests also cover incomplete/unsupported cache geometry, generated no-payload
+  reads, adversarial bounds, record round trips and hardware profiles. Syntax
   compilation passes. Domain records and CLI behavior remain unchanged.
   No new dependencies were added or installed; no downloads were performed.
 
 ## Next
 
-- Implement published-size validation, KV/state math and placement/offload fit
-  (milestones 7–9). Milestones 2–6 are complete for the documented metadata
+- Implement published-size validation (milestone 7) and placement/offload fit
+  (milestone 9). Milestones 2–6 and 8 are complete for the documented metadata
   subset. Cross-check the expanded GGML table against upstream during coordinator
   review. Add explicit rules and synthetic fixtures
   before supporting more architectures, storage types or MTP layouts.
@@ -86,6 +104,6 @@
 
 ## Blocked
 
-Nothing for milestone 6's supported subset. Later work needs reviewed public
+Nothing for milestone 8's supported subset. Later work needs reviewed public
 size references and hardware calibration; coding evaluation requires an isolation
 backend. No new dependencies were added or installed.
