@@ -1,19 +1,16 @@
-"""Bounded suite loading and aggregate-only execution/persistence.
+"""Bounded task suites with aggregate-only run artifacts."""
 
-External cases stay in memory. No per-case result, identifier, input digest,
-reference, response, file path or runtime endpoint is written to run artifacts.
-"""
-
+from contextlib import ExitStack
 from dataclasses import dataclass, field
+import json
 from pathlib import Path
-from time import time_ns
-from uuid import uuid4
 
-from modellab.benchmark import prompt_cache_policy
-from modellab.domain import CacheType, ExperimentSettings, Metric, Result, ResultStatus
-from modellab.engines import EngineAdapter, ErrorCode, GenerationRequest, Message
-from modellab.runner import _atomic_json
-from modellab.suites.schema import CaseError, read_json
+from modellab import privacy
+from modellab.domain import CacheType, ExperimentSettings, HardwareProfile, Metric, Result, ResultStatus
+from modellab.engines import EngineAdapter, ErrorCode, GenerationRequest, LlamaCppAdapter, Message
+from modellab.engines.openai import OpenAIAdapter
+from modellab.runner import ArtifactDigests, RunJournal
+from modellab.suites.schema import CaseError, read_json_document
 
 
 @dataclass(frozen=True)
@@ -27,85 +24,115 @@ class Evaluation:
 class SuiteRun:
     id: str
     status: str
-    result: Result
+    result: Result | None
+    directory: Path
+    v100_preflight: dict[str, object] | None
 
 
 def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Path | None = None,
-              runs_directory: Path | None = None, output_tokens: int = 256) -> SuiteRun:
+              private_cases: Path | None = None, scratch_dir: Path | None = None, private_base_url: str | None = None,
+              min_count: int = privacy.DEFAULT_MIN_COUNT, runs_directory: Path | None = None, output_tokens: int = 256,
+              artifacts: ArtifactDigests = ArtifactDigests(), retry_of: str | None = None,
+              profile: HardwareProfile | None = None) -> SuiteRun:
     from modellab.suites import reasoning, tools
 
     if suite not in ("tools", "reasoning") or type(output_tokens) is not int or not 1 <= output_tokens <= 65536:
         raise CaseError("invalid suite settings")
-    workspace = Path(__file__).resolve().parents[2]
+    if type(min_count) is not int or min_count < 1:
+        raise CaseError("minimum count must be positive")
+    private = private_cases is not None
+    if private != (scratch_dir is not None) or (private and cases_path is not None):
+        raise CaseError("private cases and scratch directory must be supplied together")
+    if private and not isinstance(adapter, LlamaCppAdapter):
+        destination = privacy.local_endpoint(private_base_url)
+        if not isinstance(adapter, OpenAIAdapter) or privacy.local_endpoint(adapter._base_url) != destination:
+            raise CaseError("private cases require the configured loopback adapter")
+
     module = tools if suite == "tools" else reasoning
-    path = cases_path if cases_path is not None else workspace / "suites" / "data" / f"{suite}.json"
-    cases = module.load_cases(read_json(path))  # Validate the entire file before requests or output creation.
-    root = (runs_directory if runs_directory is not None else workspace / "runs").resolve()
-    if not root.is_relative_to(workspace):
-        raise CaseError("suite results directory must be inside the workspace")
-    root.mkdir(parents=True, exist_ok=True)
-    run_id = "run-" + uuid4().hex
-    directory = root / run_id
-    directory.mkdir()
-    start = time_ns()
-    manifest = {"schema_version": 1, "id": run_id, "suite": suite + "-v1", "status": "running",
-                "started_at_ns": start, "ended_at_ns": None, "output_tokens": output_tokens,
-                "temperature": 0, "stream": False, "source": "external" if cases_path is not None else "synthetic_builtin",
-                "normalization_contract": "per-case-v1", "reproducibility": "unverified_endpoint_and_model",
-                "prompt_cache": prompt_cache_policy(adapter, distinct_prompts=False), "reason_code": None}
-    _atomic_json(directory / "results.json", [])
-    _atomic_json(directory / "manifest.json", manifest)
-    evaluated = passed = invalid = failures = unsupported = 0
-    components = {name: 0 for name in ("function_choice", "required_calls", "arguments_valid", "arguments_match")} if suite == "tools" else {}
+    builtin = privacy.WORKSPACE / "suites" / "data" / f"{suite}.json"
+    path = privacy.case_path(private_cases or cases_path or builtin, private=private)
+    scratch = privacy.scratch_path(scratch_dir) if scratch_dir is not None else None
+    document, dataset_sha256 = read_json_document(path)
+    cases = module.load_cases(document)
+    source = "private" if private else "synthetic_file" if cases_path is not None else "synthetic_builtin"
     malformed = {ErrorCode.MALFORMED_JSON, ErrorCode.MALFORMED_RESPONSE, ErrorCode.RESPONSE_TOO_LARGE}
-    try:
-        for case in cases:
-            request = GenerationRequest(model=model, messages=(Message("user", case.prompt),), max_tokens=output_tokens,
-                                        temperature=0, tools=case.tools if suite == "tools" else (),
-                                        tool_choice="auto" if suite == "tools" else None)
+
+    with ExitStack() as stack:
+        replay = stack.enter_context(privacy.scratch_replay(scratch)) if scratch is not None else None
+        journal = RunJournal(adapter, suite, runs_directory=runs_directory, retry_of=retry_of, artifacts=artifacts,
+                             output_tokens=output_tokens, source=source, min_count=min_count if private else None, profile=profile)
+
+        def work() -> str | None:
+            if replay is not None:
+                # The private replay record lives only for the lifetime of the attempt.
+                json.dump({
+                    "schema_version": 1, "attempt_id": journal.id, "dataset_sha256": dataset_sha256,
+                    "cases_path": str(path),
+                }, replay)
+                replay.flush()
+            observations: list[Evaluation | ErrorCode] = []
+            reason = None
             try:
-                preflight = adapter.preflight(request)
-                if not preflight.ok:
-                    if preflight.error == ErrorCode.UNSUPPORTED_FEATURE:
-                        unsupported += 1
+                for case in cases:
+                    request = GenerationRequest(model=model, messages=(Message("user", case.prompt),), max_tokens=output_tokens,
+                                                temperature=0, tools=case.tools if suite == "tools" else (),
+                                                tool_choice="auto" if suite == "tools" else None)
+                    try:
+                        preflight = adapter.preflight(request)
+                        response = adapter.generate(request) if preflight.ok else None
+                    except Exception:
+                        observations.append(ErrorCode.SERVER_ERROR)
+                        continue
+                    if response is None:
+                        observations.append(ErrorCode.UNSUPPORTED_FEATURE if preflight.error == ErrorCode.UNSUPPORTED_FEATURE
+                                            else ErrorCode.SERVER_ERROR)
+                    elif response.error in malformed:
+                        observations.append(Evaluation(False, True))
+                    elif response.error is not None:
+                        observations.append(ErrorCode.UNSUPPORTED_FEATURE if response.error == ErrorCode.UNSUPPORTED_FEATURE
+                                            else ErrorCode.SERVER_ERROR)
                     else:
-                        failures += 1
-                    continue
-                response = adapter.generate(request)
+                        observations.append(module.evaluate(case, response))
+            except KeyboardInterrupt:
+                reason = "interrupted"
             except Exception:
-                failures += 1
-                continue
-            if response.error is not None and response.error not in malformed:
-                if response.error == ErrorCode.UNSUPPORTED_FEATURE:
-                    unsupported += 1
-                else:
-                    failures += 1
-                continue
-            score = Evaluation(False, True) if response.error in malformed else module.evaluate(case, response)
-            evaluated += 1
-            passed += score.passed
-            invalid += score.invalid
-            for name in components:
-                components[name] += score.components.get(name, False)
-    except KeyboardInterrupt:
-        manifest["reason_code"] = "interrupted"
-    status = ResultStatus.COMPLETE if evaluated == len(cases) else ResultStatus.PARTIAL
-    counts = {"case_count": len(cases), "evaluated_count": evaluated, "passed_count": passed,
-              "wrong_count": evaluated - passed - invalid, "invalid_outputs": invalid,
-              "failure_count": failures, "unsupported_count": unsupported,
-              "unattempted_count": len(cases) - evaluated - failures - unsupported}
-    settings = ExperimentSettings(context_tokens=1, output_tokens=output_tokens, concurrency=1,
-                                  key_cache_type=CacheType.F16, value_cache_type=CacheType.F16, mtp_enabled=False,
-                                  engine_options={"suite": suite + "-v1", "context_tokens": "unmeasured_schema_placeholder",
-                                                  "cache_types": "uncontrolled_schema_placeholders", "mtp_mode": "uncontrolled"})
-    metrics = {name: Metric(unit="count", value=value, uncertainty=None) for name, value in counts.items()}
-    metrics["pass_rate"] = Metric(unit="fraction", value=passed / evaluated if evaluated else None, uncertainty=None)
-    metrics.update({name + "_passed": Metric(unit="count", value=value, uncertainty=None) for name, value in components.items()})
-    result = Result(schema_version=1, id=run_id + "-aggregate", run_id=run_id, case_group_id=suite + "-aggregate",
-                    settings=settings, status=status, sample_count=evaluated, metrics=metrics, fit=None,
-                    reason_code=None if status == ResultStatus.COMPLETE else manifest["reason_code"] or "incomplete_suite")
-    _atomic_json(directory / "results.json", [result.to_dict()])
-    manifest["status"] = status.value
-    manifest["ended_at_ns"] = max(start, time_ns())
-    _atomic_json(directory / "manifest.json", manifest)
-    return SuiteRun(run_id, status.value, result)
+                reason = "runner_error"
+            scores = [item for item in observations if isinstance(item, Evaluation)]
+            evaluated = len(scores)
+            if reason is None and evaluated < len(cases):
+                reason = "incomplete_suite"
+
+            settings = ExperimentSettings(context_tokens=1, output_tokens=output_tokens, concurrency=1,
+                                          key_cache_type=CacheType.F16, value_cache_type=CacheType.F16, mtp_enabled=False,
+                                          engine_options={"suite": suite + "-v1", "context_tokens": "unmeasured_schema_placeholder",
+                                                          "cache_types": "uncontrolled_schema_placeholders", "mtp_mode": "uncontrolled"})
+            suppressed = private and evaluated < min_count
+            if suppressed:
+                metrics = {}
+            else:
+                passed = sum(score.passed for score in scores)
+                invalid = sum(score.invalid for score in scores)
+                failures = observations.count(ErrorCode.SERVER_ERROR)
+                unsupported = observations.count(ErrorCode.UNSUPPORTED_FEATURE)
+                counts = (len(cases), evaluated, passed, evaluated - passed - invalid, invalid, failures, unsupported,
+                          len(cases) - len(observations))
+                metrics = {name: Metric(unit="count", value=count, uncertainty=None)
+                           for name, count in zip(privacy.SUITE_COUNTS, counts)}
+                metrics["pass_rate"] = Metric(unit="fraction", value=passed / evaluated if evaluated else None, uncertainty=None)
+                if suite == "tools":
+                    metrics.update({
+                        name + "_passed": Metric(unit="count", value=sum(score.components.get(name, False) for score in scores),
+                                                 uncertainty=None)
+                        for name in privacy.TOOL_COMPONENTS
+                    })
+            identifier = journal.id + "-aggregate"
+            result = Result(schema_version=1, id=identifier, run_id=journal.id, case_group_id=suite + "-aggregate",
+                            settings=settings, status=ResultStatus.PARTIAL if reason else ResultStatus.COMPLETE,
+                            sample_count=0 if suppressed else evaluated, metrics=metrics, fit=None,
+                            reason_code="group_suppressed" if suppressed else reason)
+            journal.checkpoint(result)
+            return reason
+
+        journal.execute(work)
+        return SuiteRun(journal.id, journal.status, next(iter(journal.results.values()), None), journal.directory,
+                        journal.v100_preflight)

@@ -401,6 +401,35 @@
   Domain records and fit/scout/report behavior remain unchanged by milestone 11.
   No new dependencies were added or installed; no downloads were performed.
 
+- Milestone 13: speed, tools and reasoning now share a single allowlisted
+  run writer. Manifests carry engine versions and binary digests when available,
+  optional caller-declared model, quantization and tokenizer SHA-256 digests,
+  hardware profile IDs and budgets, experiment settings, seeds, suite versions,
+  Python version, Git revision and a digest of the working package sources and
+  built-in cases. Custom profile IDs are represented by stable digest-backed
+  IDs. Remote engine identities and runtime determinism remain unverified.
+- Task suites accept `--private-cases PATH --scratch-dir DIR` with resolved
+  paths outside the checkout. Use a managed local engine or an explicit HTTP(S)
+  literal loopback address. Private endpoint runs require explicit credentials
+  if authentication is needed. The input, responses and per-case outcomes stay
+  in memory. An owner-only replay record links the dataset digest and attempt in
+  scratch during execution and is removed on completion, failure and cancellation.
+  `--cases` remains available for synthetic fixtures inside the checkout.
+- Private aggregates require at least five evaluated cases by default.
+  `--min-count` changes the threshold. Smaller groups publish a suppression
+  code with no sample total or scores. Public checkpoints use atomic replacement.
+  Failures and cancellation preserve completed aggregates with a partial status.
+  `--retry-of` records a distinct attempt in the same run lineage, and the report
+  selector uses the latest complete attempt or the latest partial attempt per
+  lineage. Markdown/CSV escaping helpers are available for the report renderer.
+- Milestone 13 acceptance uses synthetic canaries, in-memory transport, and a
+  fixture checkout staged inside the workspace to exercise both sides of the
+  path boundary. Tests cover private completion and failure, cancellation and
+  scratch cleanup, symlink rejection, group suppression, source changes,
+  result allowlisting, atomic checkpoints and retry selection.
+  `./check.sh` passed with 257 tests discovered, 215 passed and the 42 existing
+  loopback-dependent tests skipped. Syntax compilation passed.
+
 ## Next
 
 - Implement published-size validation (milestone 7). Milestones 2–6, 8 and 9
@@ -412,11 +441,9 @@
   endpoint cases to finish milestones 10, 11, 12, 14 and 15 acceptance. No external server or network
   access is needed; the integration server binds only to loopback with synthetic
   data, as explicitly requested for this milestone.
-- Implement the full reproducible/private-data runner,
-  coding/writing suites, cached scouting and reports following milestone 13
-  and 16–18. `fit`, synthetic `run speed`, `run tools` and `run reasoning` are
-  available; scout/report still fail explicitly. Speed remains synthetic-only;
-  tool/reasoning cases can be supplied at runtime with aggregate-only output.
+- Implement coding/writing suites, cached scouting and report rendering in
+  milestones 16–18. Reports can use the runner's attempt selector and escaping
+  helpers. Speed uses synthetic prompts.
 - Add reviewed published-size golden records before claiming validated fit math.
 
 ## Blocked

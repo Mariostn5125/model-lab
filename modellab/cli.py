@@ -4,19 +4,19 @@ import argparse
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
-import json
 
 from modellab.benchmark import DEFAULT_CONTEXTS, SpeedConfig, SpeedEndpoint, prompt_cache_policy, run_speed
 from modellab.engines import Support
 from modellab.engines import LlamaCppAdapter, IkLlamaCppAdapter, ServerSettings, ServerError
 from modellab.engines import StrataAdapter, OneCatVLLMAdapter, VLLMSettings
 from modellab.engines.strata import load_fork_config
-from modellab.runner import _atomic_json
+from modellab.privacy import DEFAULT_MIN_COUNT, local_endpoint
+from modellab.runner import ArtifactDigests
 from modellab.engines.openai import DEFAULT_CAPABILITIES
 from modellab.engines.openai import OpenAIAdapter
 from modellab.suites import run_suite
 from modellab.config import load_profile
-from modellab.domain import ValidationError
+from modellab.domain import HardwareProfile, ValidationError
 from modellab.fit import MAX_BYTES
 from modellab.metadata import UnresolvedMetadata, load_gguf, normalize_gguf
 from modellab.placement import (
@@ -180,14 +180,16 @@ def _speed(args: argparse.Namespace) -> int:
                          mtp_modes=tuple(args.mtp), output_tokens=args.output_tokens, warmups=args.warmups,
                          repeats=args.repeats, seed=args.seed, stream=not args.non_streaming)
     capabilities = replace(DEFAULT_CAPABILITIES, usage_counts=Support.SUPPORTED if args.stream_usage else Support.UNKNOWN)
-    managed = _managed_adapter(args, config)
+    artifacts = _artifacts(args)
+    profile = load_profile(args.profile) if args.profile is not None else None
+    managed = _managed_adapter(args, config, profile=profile)
     with (managed if managed is not None else SpeedEndpoint(
             args.base_url, args.api_key, capabilities=capabilities, seed=config.seed,
             timeout_seconds=args.timeout, max_request_bytes=8 * 1024 * 1024, engine_style=args.engine_style)) as adapter:
         run = run_speed(adapter, managed.model_id if managed is not None else args.model, config,
-                        tokenizer=adapter.tokenize, runs_directory=args.runs_dir)
-        if managed is not None:
-            _record_engine(run.directory, managed)
+                        tokenizer=adapter.tokenize, runs_directory=args.runs_dir, artifacts=artifacts,
+                        retry_of=args.retry_of, profile=profile)
+    _print_v100_preflight(run.v100_preflight)
     print(f"{run.id}: {run.status}; {len(run.results)} cells; runs directory contains manifest.json and results.json")
     print(f"Prompt cache policy: {prompt_cache_policy(adapter)}.")
     for cell in run.results:
@@ -197,10 +199,15 @@ def _speed(args: argparse.Namespace) -> int:
 
 def _suite_arguments(parser: argparse.ArgumentParser) -> None:
     _managed_arguments(parser)
-    parser.add_argument("--base-url", help="Runtime endpoint; otherwise MODELLAB_OPENAI_BASE_URL.")
-    parser.add_argument("--api-key", help="Runtime key; otherwise MODELLAB_OPENAI_API_KEY. Never persisted.")
+    parser.add_argument("--base-url", help="Runtime endpoint. Private cases require an explicit loopback URL or a managed engine.")
+    parser.add_argument("--api-key", help="Runtime key. Synthetic runs can also use MODELLAB_OPENAI_API_KEY.")
     parser.add_argument("--model", required=True, help="Runtime alias for openai, local model path for managed engines; never persisted.")
-    parser.add_argument("--cases", type=Path, help="Runtime JSON cases; defaults to the built-in synthetic suite.")
+    cases = parser.add_mutually_exclusive_group()
+    cases.add_argument("--cases", type=Path, help="Synthetic JSON cases inside this workspace. Defaults to the built-in suite.")
+    cases.add_argument("--private-cases", type=Path, help="Private JSON cases outside this workspace. Requires --scratch-dir.")
+    parser.add_argument("--scratch-dir", type=Path, help="Scratch directory outside this workspace for private cases.")
+    parser.add_argument("--min-count", type=_bytes, default=DEFAULT_MIN_COUNT,
+                        help="Minimum evaluated cases for publishing a private aggregate (default: 5).")
     parser.add_argument("--output-tokens", type=_bytes, default=256)
     parser.add_argument("--timeout", type=float, default=30)
     parser.add_argument("--runs-dir", type=Path, help="Aggregate results directory inside this workspace.")
@@ -208,20 +215,35 @@ def _suite_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _suite(args: argparse.Namespace) -> int:
-    managed = _managed_adapter(args)
-    with (managed if managed is not None else OpenAIAdapter(args.base_url, args.api_key, timeout_seconds=args.timeout)) as adapter:
+    private = args.private_cases is not None
+    if private != (args.scratch_dir is not None):
+        raise ValueError("private cases and scratch directory must be supplied together")
+    if private and args.engine == "openai":
+        local_endpoint(args.base_url)
+    artifacts = _artifacts(args)
+    profile = load_profile(args.profile) if args.profile is not None else None
+    managed = _managed_adapter(args, profile=profile)
+    key = "" if private and args.api_key is None else args.api_key
+    with (managed if managed is not None else OpenAIAdapter(args.base_url, key, timeout_seconds=args.timeout)) as adapter:
         run = run_suite(adapter, managed.model_id if managed is not None else args.model, args.suite, cases_path=args.cases,
-                        runs_directory=args.runs_dir, output_tokens=args.output_tokens)
-        if managed is not None:
-            root = args.runs_dir or Path(__file__).resolve().parents[1] / "runs"
-            _record_engine(root / run.id, managed)
-    metrics = run.result.metrics
-    print(f"{run.id}: {run.status}; pass rate={metrics['pass_rate'].value}; "
-          f"evaluated={run.result.sample_count}; invalid={metrics['invalid_outputs'].value}")
+                        private_cases=args.private_cases, scratch_dir=args.scratch_dir, private_base_url=args.base_url,
+                        min_count=args.min_count, runs_directory=args.runs_dir, output_tokens=args.output_tokens,
+                        artifacts=artifacts, retry_of=args.retry_of, profile=profile)
+    _print_v100_preflight(run.v100_preflight)
+    if run.result is None or not run.result.metrics:
+        print(f"{run.id}: {run.status}; aggregate unavailable")
+    else:
+        metrics = run.result.metrics
+        print(f"{run.id}: {run.status}; pass rate={metrics['pass_rate'].value}; "
+              f"evaluated={run.result.sample_count}; invalid={metrics['invalid_outputs'].value}")
     return 0 if run.status == "complete" else 3
 
 
 def _managed_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--retry-of", help="Attempt ID to retry within the same results directory.")
+    parser.add_argument("--model-sha256", help="Known SHA-256 of the model artifact or artifact set.")
+    parser.add_argument("--quantization-sha256", help="Known SHA-256 of the quantization artifact.")
+    parser.add_argument("--tokenizer-sha256", help="Known SHA-256 of the tokenizer artifact.")
     parser.add_argument("--engine", choices=("openai", "llamacpp", "ik_llamacpp", "strata", "onecat_vllm"), default="openai",
                         help="Managed engines require a local model path; openai uses a runtime model alias.")
     parser.add_argument("--binary", type=Path, help="Explicit local executable server binary.")
@@ -236,7 +258,7 @@ def _managed_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--ready-timeout", type=float, default=120)
     parser.add_argument("--probe-timeout", type=float, default=5)
     parser.add_argument("--fork-config", type=Path, help="Required pinned fork TOML for strata/onecat_vllm.")
-    parser.add_argument("--profile", type=Path, help="Optional hardware profile for V100 fork preflight.")
+    parser.add_argument("--profile", type=Path, help="Optional hardware profile to record and check during V100 fork preflight.")
     parser.add_argument("--nvidia-smi", type=Path, help="Explicit GPU probe executable; defaults to nvidia-smi on PATH.")
     parser.add_argument("--gpu-memory-utilization", type=float, help="1Cat-vLLM serve option; requires advertised support.")
     parser.add_argument("--tensor-parallel-size", type=int, help="1Cat-vLLM serve option; requires advertised support.")
@@ -244,9 +266,10 @@ def _managed_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--tool-call-parser", help="1Cat-vLLM parser spelling, validated against serve help.")
 
 
-def _managed_adapter(args: argparse.Namespace, config: SpeedConfig | None = None):
+def _managed_adapter(args: argparse.Namespace, config: SpeedConfig | None = None, *,
+                     profile: HardwareProfile | None = None) -> LlamaCppAdapter | None:
     fork = args.engine in ("strata", "onecat_vllm")
-    if not fork and any(value is not None for value in (args.fork_config, args.profile, args.nvidia_smi)):
+    if not fork and any(value is not None for value in (args.fork_config, args.nvidia_smi)):
         raise ValueError("fork options require a V100 fork engine")
     if args.engine != "onecat_vllm" and any(value is not None for value in (
             args.gpu_memory_utilization, args.tensor_parallel_size, args.kv_cache_dtype, args.tool_call_parser)):
@@ -274,7 +297,7 @@ def _managed_adapter(args: argparse.Namespace, config: SpeedConfig | None = None
         if args.fork_config is None:
             raise ValueError("V100 forks require pinned fork configuration")
         extras = {"fork_config": load_fork_config(args.fork_config), "nvidia_smi": args.nvidia_smi or "nvidia-smi",
-                  "profile": load_profile(args.profile) if args.profile is not None else None}
+                  "profile": profile}
     if args.engine == "onecat_vllm":
         extras["serve_settings"] = VLLMSettings(args.gpu_memory_utilization, args.tensor_parallel_size,
                                                args.kv_cache_dtype, args.tool_call_parser)
@@ -285,13 +308,12 @@ def _managed_adapter(args: argparse.Namespace, config: SpeedConfig | None = None
                stream_usage=getattr(args, "stream_usage", False), **extras)
 
 
-def _record_engine(directory: Path, adapter: LlamaCppAdapter) -> None:
-    path = directory / "manifest.json"
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    manifest["engine"] = adapter.provenance()
-    _atomic_json(path, manifest)
-    if "v100_preflight" in manifest["engine"]:
-        check = manifest["engine"]["v100_preflight"]
+def _artifacts(args: argparse.Namespace) -> ArtifactDigests:
+    return ArtifactDigests(args.model_sha256, args.quantization_sha256, args.tokenizer_sha256)
+
+
+def _print_v100_preflight(check: dict[str, object] | None) -> None:
+    if check is not None:
         print(f"V100 preflight: {check['status']}; reasons={','.join(check['reasons']) or 'none'}")
 
 
@@ -320,6 +342,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "run":
         try:
             return _speed(args) if args.suite == "speed" else _suite(args)
+        except KeyboardInterrupt:
+            print("Run interrupted.")
+            return 3
         except ServerError as error:
             parser.error(str(error))
         except (OSError, ValueError):

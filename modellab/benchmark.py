@@ -37,21 +37,10 @@ def prompt_cache_policy(adapter: EngineAdapter, *, distinct_prompts: bool = True
 
 
 def run_speed(adapter: EngineAdapter, model: str, config: "SpeedConfig", **kwargs: object) -> "SpeedRun":
-    """Finalize benchmark-specific provenance around the minimal shared runner.
+    """Run the benchmark through the shared aggregate writer."""
+    from modellab.runner import run_speed as execute
 
-    The shared runner checkpoints data and interruption status. Its provisional
-    running manifest is conservative about caching; this entry point atomically
-    records the actual benchmark policy on complete or partial return.
-    """
-    from modellab.runner import _atomic_json, run_speed as execute
-
-    run = execute(adapter, model, config, **kwargs)
-    path = run.directory / "manifest.json"
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    manifest["prompt_cache"] = prompt_cache_policy(adapter)
-    manifest["prompt_variation"] = "distinct_leading_words_per_cell_and_sample"
-    _atomic_json(path, manifest)
-    return run
+    return execute(adapter, model, config, **kwargs)
 
 
 @dataclass(frozen=True)

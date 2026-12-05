@@ -4,9 +4,12 @@ Every schema node requires one type. Unsupported keywords fail before any run.
 Error messages are static: neither schema property names nor data are echoed.
 """
 
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
+
+from modellab.privacy import open_case
 
 
 class CaseError(ValueError):
@@ -42,14 +45,21 @@ def json_value(value: object, depth: int = 0) -> bool:
 
 def read_json(path: Path) -> object:
     try:
-        with path.open("rb") as handle:
+        return read_json_document(path.resolve(strict=True))[0]
+    except (OSError, RuntimeError):
+        raise CaseError("invalid or unreadable case JSON") from None
+
+
+def read_json_document(path: Path) -> tuple[object, str]:
+    try:
+        with open_case(path) as handle:
             raw = handle.read(4 * 1024 * 1024 + 1)
         if len(raw) > 4 * 1024 * 1024:
             raise CaseError("case file exceeds size limit")
         value = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_constant)
         if not json_value(value):
             raise CaseError("case file exceeds JSON limits")
-        return value
+        return value, sha256(raw).hexdigest()
     except (OSError, ValueError, UnicodeError, RecursionError):
         raise CaseError("invalid or unreadable case JSON") from None
 
