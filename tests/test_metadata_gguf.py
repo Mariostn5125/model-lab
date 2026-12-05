@@ -101,6 +101,23 @@ class DirectoryOnlyStream(BytesIO):
 
 
 class GGUFMetadataTests(unittest.TestCase):
+    def test_declared_size_validates_tensor_ranges_but_not_truncated_metadata(self) -> None:
+        fixture = dense_file()
+        prefix = fixture.data[:fixture.directory_end]
+        stream = BytesIO(prefix)
+        metadata = read_gguf(stream, declared_file_size=len(fixture.data))
+        self.assertEqual(metadata, read_gguf(BytesIO(fixture.data)))
+        self.assertEqual(stream.tell(), fixture.directory_end)
+        with self.assertRaisesRegex(GGUFError, "truncated"):
+            read_gguf(BytesIO(prefix))
+        with self.assertRaisesRegex(GGUFError, "truncated GGUF tensor data range"):
+            read_gguf(BytesIO(prefix), declared_file_size=len(fixture.data) - 1)
+        with self.assertRaisesRegex(GGUFError, "truncated"):
+            read_gguf(BytesIO(prefix[:-1]), declared_file_size=len(fixture.data))
+        for invalid_size in (True, len(prefix) - 1, 2**63):
+            with self.subTest(declared_file_size=invalid_size), self.assertRaisesRegex(GGUFError, "declared"):
+                read_gguf(BytesIO(prefix), declared_file_size=invalid_size)
+
     def test_expanded_types_have_exact_spans_without_payload_reads(self) -> None:
         # A [2, 256] logical matrix: two contiguous rows of 256 elements.
         cases = ((30, "bf16", 1024), (3, "q4_1", 320),

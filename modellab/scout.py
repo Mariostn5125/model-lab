@@ -129,10 +129,10 @@ def _pages(cache: MetadataCache, url: str, *, token: str, kind: str, project: Ca
 
 
 class _HeaderStream:
-    """Expose the reported file size while reading only bytes requested by the parser."""
+    """Expose the range length while reading only bytes requested by the parser."""
 
-    def __init__(self, read_bytes: Callable[[int], bytes], size: int, range_size: int) -> None:
-        self.read_bytes, self.size, self.range_size = read_bytes, size, range_size
+    def __init__(self, read_bytes: Callable[[int], bytes], range_size: int) -> None:
+        self.read_bytes, self.range_size = read_bytes, range_size
         self.position = 0
 
     def seekable(self) -> bool:
@@ -141,7 +141,7 @@ class _HeaderStream:
     def seek(self, offset: int, whence: int = 0) -> int:
         if offset != 0 or whence not in (0, 2):
             raise GGUFError("unsupported GGUF stream seek")
-        self.position = self.size if whence == 2 else 0
+        self.position = self.range_size if whence == 2 else 0
         return self.position
 
     def tell(self) -> int:
@@ -172,8 +172,8 @@ def _header(cache: MetadataCache, url: str, *, hf_base: str, token: str, file_si
         end, size = map(int, match.groups())
         if not 0 <= end < min(size, HEADER_BYTES) or size > MAX_BYTES or (file_size is not None and size != file_size):
             raise ScoutError("invalid_gguf_range")
-        return read_gguf(cast(BinaryIO, _HeaderStream(reply.read, size, end + 1)),
-                         limits=GGUFLimits(metadata_bytes=HEADER_BYTES))
+        return read_gguf(cast(BinaryIO, _HeaderStream(reply.read, end + 1)),
+                         limits=GGUFLimits(metadata_bytes=HEADER_BYTES), declared_file_size=size)
 
 
 def _weight_summary(shards: list[GGUFMetadata], context: int) -> dict[str, object]:

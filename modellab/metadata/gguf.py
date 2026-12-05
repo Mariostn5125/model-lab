@@ -1,8 +1,9 @@
 """Bounded little-endian GGUF v2/v3 metadata and tensor-directory reader.
 
 No tensor payload or alignment padding is read. A seekable binary stream supplies
-the file size for range checks. Physical shapes retain GGUF order (fastest axis
-first); domain Tensor shapes reverse it to logical output/input order.
+the available byte count. A caller may declare the full artifact size when only
+its prefix is available. Physical shapes retain GGUF order (fastest axis first).
+Domain Tensor shapes reverse it to logical output/input order.
 
 Supported storage layouts are listed once in GGML_TYPES below. IQ* and other
 types, and nested metadata arrays, fail explicitly. Block spans here validate
@@ -166,10 +167,18 @@ class _Reader:
         return value
 
 
-def read_gguf(stream: BinaryIO, *, limits: GGUFLimits | None = None) -> GGUFMetadata:
-    """Read from offset zero, stopping at directory_end without closing stream."""
+def read_gguf(stream: BinaryIO, *, limits: GGUFLimits | None = None,
+              declared_file_size: int | None = None) -> GGUFMetadata:
+    """Read the directory and validate tensor ranges against the full file size.
+
+    With a declared size, metadata and the directory must still fit within
+    the actual stream. The caller supplies the full size for tensor ranges.
+    """
     limits = limits or GGUFLimits()
     reader = _Reader(stream, limits)
+    file_size = reader.size if declared_file_size is None else declared_file_size
+    if type(file_size) is not int or not reader.size <= file_size <= MAX_OFFSET:
+        raise GGUFError("declared GGUF file size must cover the stream and fit the offset limit")
     if reader.read(4) != b"GGUF":
         raise GGUFError("invalid GGUF magic (only little-endian GGUF is supported)")
     version = reader.uint("I")
@@ -211,7 +220,7 @@ def read_gguf(stream: BinaryIO, *, limits: GGUFLimits | None = None) -> GGUFMeta
             shape.append(dimension)
         kind = reader.uint("I")
         if kind not in GGML_TYPES:
-            raise GGUFError("unsupported GGML tensor type")
+            raise GGUFError(f"unsupported GGML tensor type {kind}")
         _, block, payload, overhead, _ = GGML_TYPES[kind]
         if shape[0] % block:
             raise GGUFError("GGUF tensor row is not divisible by quantization block size")
@@ -225,7 +234,7 @@ def read_gguf(stream: BinaryIO, *, limits: GGUFLimits | None = None) -> GGUFMeta
         tensors.append(GGUFTensor(name, tuple(shape), kind, offset, stored_bytes))
     directory_end = reader.position
     data_offset = (directory_end + alignment - 1) // alignment * alignment
-    if data_offset > reader.size:
+    if data_offset > file_size:
         raise GGUFError("truncated GGUF alignment padding")
     end = 0
     for tensor in sorted(tensors, key=lambda item: item.offset):
@@ -234,15 +243,16 @@ def read_gguf(stream: BinaryIO, *, limits: GGUFLimits | None = None) -> GGUFMeta
         if tensor.offset > MAX_OFFSET - data_offset - tensor.stored_bytes:
             raise GGUFError("GGUF absolute tensor range overflow")
         end = tensor.offset + tensor.stored_bytes
-        if end > reader.size - data_offset:
+        if end > file_size - data_offset:
             raise GGUFError("truncated GGUF tensor data range")
     return GGUFMetadata(version, values, tuple(tensors), alignment, directory_end,
-                        data_offset, reader.size, reader.digest.hexdigest())
+                        data_offset, file_size, reader.digest.hexdigest())
 
 
-def load_gguf(path: str | Path, *, limits: GGUFLimits | None = None) -> GGUFMetadata:
+def load_gguf(path: str | Path, *, limits: GGUFLimits | None = None,
+              declared_file_size: int | None = None) -> GGUFMetadata:
     with Path(path).open("rb") as stream:
-        return read_gguf(stream, limits=limits)
+        return read_gguf(stream, limits=limits, declared_file_size=declared_file_size)
 
 
 def _gguf_config(values: dict[str, object], tensors: list[GGUFTensor]) -> dict[str, object]:
@@ -295,13 +305,10 @@ def _gguf_config(values: dict[str, object], tensors: list[GGUFTensor]) -> dict[s
         ):
             if prefix + suffix in values:
                 config[key] = values[prefix + suffix]
-        # Qwen3-MoE GGUF uses feed_forward_length for the routed expert width.
-        # Accept the explicit expert-specific key too, but never conflicting widths.
+        # Published Qwen3-MoE GGUFs can declare a distinct routed-expert width.
+        # Earlier files without that field use feed_forward_length as a fallback.
         if family == "qwen3moe" and "intermediate_size" in config:
-            if ("moe_intermediate_size" in config
-                    and config["moe_intermediate_size"] != config["intermediate_size"]):
-                raise ValidationError("Qwen3-MoE GGUF expert feed-forward lengths disagree")
-            config["moe_intermediate_size"] = config["intermediate_size"]
+            config.setdefault("moe_intermediate_size", config["intermediate_size"])
     return config
 
 
@@ -404,8 +411,8 @@ def normalize_gguf(metadata: GGUFMetadata | list[GGUFMetadata], *, model_id: str
     size fields remain null: an observed file size is not a published reference.
     """
     values, sources, digest = _assemble_shards(metadata, shard_id)
-    model = normalize_architecture(_gguf_config(values, [source[0] for source in sources]), model_id=model_id,
-                                   revision=revision, metadata_digest=digest)
+    config = _gguf_config(values, [source[0] for source in sources])
+    model = normalize_architecture(config, model_id=model_id, revision=revision, metadata_digest=digest)
     tensors: list[Tensor] = []
     storage: list[TensorStorage] = []
     total = active = 0
@@ -430,6 +437,11 @@ def normalize_gguf(metadata: GGUFMetadata | list[GGUFMetadata], *, model_id: str
             layer = model.layers[layer_index]
             if len(descriptor.shape) != 3 or not layer.expert_count or descriptor.shape[-1] != layer.expert_count:
                 raise ValidationError("GGUF expert tensor shape disagrees with expert_count")
+            if model.architecture == "qwen3_moe":
+                hidden, width = config["hidden_size"], config["moe_intermediate_size"]
+                expected = (width, hidden) if ".ffn_down_exps." in descriptor.name else (hidden, width)
+                if descriptor.shape[:2] != expected:
+                    raise ValidationError("Qwen3-MoE GGUF expert tensor shape disagrees with feed-forward geometry")
             active += size // layer.expert_count * layer.active_experts
         else:
             if model.architecture in ("qwen2_moe", "qwen3_moe") and (role == "unclassified" or "exps" in descriptor.name):

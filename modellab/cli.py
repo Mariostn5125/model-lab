@@ -27,6 +27,7 @@ from modellab.suites.schema import read_json_document
 from modellab.config import load_profile
 from modellab.domain import CacheType, ExperimentSettings, HardwareProfile, Metric, Result, ResultStatus, ValidationError
 from modellab.fit import MAX_BYTES
+from modellab.golden import extract_golden
 from modellab.metadata import UnresolvedMetadata, load_gguf, normalize_gguf
 from modellab.placement import (
     Decision, DeviceAllowance, FitReport, HostAllowance, MTPSettings, PlacementPlan,
@@ -95,6 +96,31 @@ def _scout(args: argparse.Namespace) -> int:
         if report.truncated:
             print("Discovery stopped at a configured collection limit.")
     return 3 if report.issues else 0
+
+
+def _golden_arguments(parser: argparse.ArgumentParser) -> None:
+    actions = parser.add_subparsers(dest="action", required=True)
+    extract = actions.add_parser("extract", help="Extract a golden tensor inventory from a local GGUF prefix.")
+    extract.add_argument("--header", type=Path, required=True, help="Local GGUF prefix containing the full directory.")
+    extract.add_argument("--file-bytes", type=_bytes, required=True, help="Published full artifact size.")
+    extract.add_argument("--fixture-id", required=True, help="Neutral identifier for the fixture.")
+    extract.add_argument("--revision", required=True, help="Pinned revision containing the artifact.")
+    extract.add_argument("--artifact-sha256", "--sha256", required=True, help="Published SHA-256 of the full artifact.")
+    extract.add_argument("--out", type=Path, required=True, help="Destination JSON file in the workspace.")
+
+
+def _golden(args: argparse.Namespace) -> None:
+    header = privacy.case_path(args.header, private=False)
+    destination = privacy.output_root(args.out)
+    if destination == header or destination.suffix != ".json":
+        raise ValidationError("golden output must be a separate JSON file")
+    with privacy.open_case(header) as stream:
+        record = extract_golden(stream, fixture_id=args.fixture_id, revision=args.revision,
+                                artifact_sha256=args.artifact_sha256, file_bytes=args.file_bytes)
+    with privacy.open_directory(destination.parent, create=True):
+        pass
+    _atomic_json(destination, record)
+    print(f"Wrote golden fixture {record['fixture_id']}.")
 
 
 def _fit_arguments(parser: argparse.ArgumentParser) -> None:
@@ -548,12 +574,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name, description in (
         ("scout", "Discover models, quantizations, and engine forks."),
         ("fit", "Estimate model VRAM and host RAM requirements."),
+        ("golden", "Extract public GGUF validation records."),
         ("run", "Measure speed and evaluate task suites."),
         ("report", "Write run reports and a results table."),
     ):
         command = commands.add_parser(name, help=description, description=description)
         if name == "fit":
             _fit_arguments(command)
+        elif name == "golden":
+            _golden_arguments(command)
         elif name == "scout":
             _scout_arguments(command)
         elif name == "report":
@@ -591,6 +620,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 3
         except (OSError, ValueError):
             parser.error("invalid scouting settings, profile or cache")
+    if args.command == "golden":
+        try:
+            _golden(args)
+        except ValidationError as error:
+            parser.error(str(error))
+        except (OSError, ValueError):
+            parser.error("invalid local golden input or output")
+        return 0
     if args.command == "fit":
         try:
             report = _fit(args)

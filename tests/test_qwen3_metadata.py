@@ -20,7 +20,7 @@ def qwen3_config() -> dict[str, object]:
 
 
 def qwen3_entries() -> list[tuple[str, int, object]]:
-    # Qwen3 GGUF feed_forward_length is the routed expert's intermediate width.
+    # Without an explicit expert width, GGUF feed_forward_length supplies it.
     entries = [(key, tag, 256 if key == "qwen3moe.feed_forward_length" else value)
                for key, tag, value in dense_entries("qwen3moe")]
     return entries + [("qwen3moe.expert_count", 4, 2), ("qwen3moe.expert_used_count", 4, 1)]
@@ -88,11 +88,11 @@ class Qwen3MetadataTests(unittest.TestCase):
         parsed = read_gguf(BytesIO(fixture.data))
         self.assertEqual(sum(item.stored_bytes for item in parsed.tensors), result.total.stored_bytes)
 
-    def test_gguf_conflicting_width_bias_or_norm_shape_fails(self) -> None:
+    def test_gguf_expert_width_bias_or_norm_shape_mismatch_fails(self) -> None:
         embedding = ("token_embd.weight", (32, 2), 30, 0)
         cases = (
             (qwen3_entries() + [("qwen3moe.expert_feed_forward_length", 4, 128)],
-             [embedding], "lengths disagree"),
+             [embedding, ("blk.0.ffn_down_exps.weight", (256, 32, 2), 12, 128)], "feed-forward geometry"),
             (qwen3_entries(), [embedding, ("blk.0.attn_q.bias", (32,), 0, 128)], "bias-free"),
             (qwen3_entries(), [embedding, ("blk.0.attn_q_norm.weight", (32,), 0, 128)], "norm shape"),
         )

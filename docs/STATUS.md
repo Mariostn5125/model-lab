@@ -498,25 +498,36 @@
   `./check.sh` passed with 297 tests discovered, 253 passed, and 44 existing
   environment-dependent loopback HTTP and live bubblewrap skips.
 
+- Milestone 7 adds bounded GGUF prefix reads with a caller-declared full size
+  and `modellab golden extract`. Five compact tensor inventories cover three
+  Llama dense and two Qwen3-MoE public artifacts. Offline tests normalize all
+  five inventories, check aligned nonoverlapping tensor ranges, and reconcile
+  `account_weights` totals exactly with the published sizes. The reference
+  identities and byte breakdown are in [VALIDATION.md](VALIDATION.md).
+- The public headers exposed separate general and routed-expert feed-forward
+  widths in Qwen3-MoE. Normalization now uses the explicit routed width when
+  supplied and checks the corresponding tensor dimensions. All five artifacts
+  use existing GGML layouts. The fixtures omit tokenizer arrays and other
+  metadata values, and the raw prefixes remain in the ignored private area.
+  The five fixtures total 314,272 bytes. `./check.sh` passed with 257 tests
+  passing and 44 existing environment-dependent skips.
+
 ## Next
 
-- Implement published-size validation (milestone 7). Milestones 2–6, 8 and 9
-  are complete for the documented metadata and explicit engine-assumption
-  subset. Cross-check the expanded GGML table against upstream during coordinator
-  review. Add explicit rules and synthetic fixtures
-  before supporting more architectures, storage types or MTP layouts.
+- Cross-check the GGML table and reviewed reference identities during
+  coordinator review. Add explicit rules and synthetic fixtures before
+  supporting additional architectures, storage types or MTP layouts.
 - Run `./check.sh` where loopback sockets are permitted and require no skipped
   endpoint cases to finish milestones 10, 11, 12, 14 and 15 acceptance. No external server or network
   access is needed; the integration server binds only to loopback with synthetic
   data, as explicitly requested for this milestone.
-- Add reviewed published-size golden records before claiming validated fit math.
 
 ## Blocked
 
 Socket restrictions block loopback HTTP integration verification for milestones
 10, 11, 12, 14, 15 and 17. In-memory transport tests and synthetic API fixtures
-run in this environment. Later work needs reviewed public size references
-and hardware calibration. Bubblewrap is installed here, but the environment
+run in this environment. Runtime allocation validation still needs hardware
+calibration. Bubblewrap is installed here, but the environment
 denies the socket needed to initialize its isolated network namespace. The live
 executor tests are skipped until that namespace is usable. The fail-closed
 probe and aggregate coding paths are covered offline.

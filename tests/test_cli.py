@@ -13,7 +13,7 @@ class CliSmokeTest(unittest.TestCase):
             [sys.executable, "-m", "modellab"],
             [str(root / "bin" / "modellab")],
         ):
-            for command in (None, "scout", "fit", "run", "report"):
+            for command in (None, "scout", "fit", "golden", "run", "report"):
                 with self.subTest(entry=entry, command=command, mode="help"):
                     args = [] if command is None else [command]
                     result = subprocess.run(
@@ -23,7 +23,7 @@ class CliSmokeTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn("usage: modellab", result.stdout)
                     if command is None:
-                        for name in ("scout", "fit", "run", "report"):
+                        for name in ("scout", "fit", "golden", "run", "report"):
                             self.assertIn(name, result.stdout)
                 if command is not None:
                     with self.subTest(entry=entry, command=command, mode="required_arguments"):
