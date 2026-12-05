@@ -114,7 +114,45 @@
   per-layer window rules, IQ* and other unlisted storage types, and big-endian
   files remain outside the supported subset. No invented
   geometry, quantization or published-size references are produced.
-- Verified `./check.sh`: all 104 tests pass, including hand-computed mixed-type
+- Milestone 10 implementation: added `modellab/engines/base.py` with an adapter
+  interface, explicit supported/unsupported/unknown capability declarations,
+  validated text-chat requests, normalized responses, token counts, integer
+  nanosecond timings, parsed function tool calls and enumerated errors/finish
+  reasons. Preflight checks requirements and model availability; unsupported or
+  unknown required features fail before generation. Generic endpoint MTP/cache
+  controls are explicitly unsupported, including requests to disable MTP.
+- Added the standard-library `OpenAIAdapter`: runtime arguments or
+  `MODELLAB_OPENAI_BASE_URL`/`MODELLAB_OPENAI_API_KEY` environment settings, with
+  `OPENAI_BASE_URL`/`OPENAI_API_KEY` fallbacks. An empty key disables environment
+  credentials. The base URL accepts an optional `/v1` suffix; examples use
+  `http://example.com`. It uses `/v1/models` and `/v1/chat/completions`, supports
+  bounded JSON and SSE responses, merges tool-call fragments and parses usage.
+  SSE is consumed into one response, without live callbacks. Server usage and
+  phase support default to unknown and can be declared explicitly; streaming
+  usage is requested only when declared supported. Missing optional metrics stay
+  null, while required missing metrics fail with `missing_metrics`.
+- Maps llama.cpp `prompt_n`/`prompt_ms` and `predicted_n`/`predicted_ms` to separate
+  server phase counts/timings. Client end-to-end, first-output latency and
+  first-to-last output-event duration never substitute for prefill/decode.
+  Timeouts apply per socket operation, not as a whole-generation deadline.
+  HTTP/connection/timeout, malformed JSON/schema, truncated stream and size-limit
+  failures return sanitized codes; partial output is discarded on failure.
+  Redirects, automatic retries and environment proxy forwarding are disabled.
+  Close is idempotent and response handles close on success/failure. Raw text and
+  parsed tool arguments remain transient in memory, excluded from response repr
+  and the `metrics()` allowlist. No URLs, credentials, raw error bodies or raw
+  exception messages enter normalized diagnostics. Aggregation/persistence and
+  private-run destination validation remain runner responsibilities.
+- Verified `./check.sh`: 160 tests discovered, 134 passed and 26 explicitly
+  skipped because this execution environment prohibits loopback socket creation
+  (`PermissionError`). Syntax compilation passes. The 30 new tests that ran use
+  in-memory transport or contract checks; the same endpoint cases also exist as
+  threaded `http.server` integration tests and run when loopback is permitted.
+  They cover streaming/non-streaming, phase timings present/absent, missing/zero
+  usage, fragmented tools, timeouts, HTTP 500, malformed JSON, unsupported
+  controls, bounds and synthetic privacy canaries. Actual HTTP integration is
+  **not verified here**; milestone 10 acceptance remains pending that check.
+  The existing 104 tests pass, including hand-computed mixed-type
   weights (K-quants and BF16), shared/unshared ties, split GGUF inventories,
   Qwen3-MoE geometry, exact KV cache types/mixed types, GQA/MQA, window reclamation,
   recurrent state, allocation/page rounding, concurrency and byte alignment.
@@ -122,8 +160,8 @@
   reads, adversarial bounds, record round trips and hardware profiles. New cases
   cover tensor conservation, uneven GPU placement, host offload peaks, MTP
   on/off/unloading, exact and one-byte-over budgets, incomplete verdicts, and
-  generated-GGUF CLI runs through both entry points. Syntax compilation passes.
-  Domain records and the scout/run/report stubs remain unchanged.
+  generated-GGUF CLI runs through both entry points.
+  Domain records and CLI behavior remain unchanged by milestone 10.
   No new dependencies were added or installed; no downloads were performed.
 
 ## Next
@@ -133,13 +171,19 @@
   subset. Cross-check the expanded GGML table against upstream during coordinator
   review. Add explicit rules and synthetic fixtures
   before supporting more architectures, storage types or MTP layouts.
-- Implement engine adapters, reproducible evaluation, cached scouting and reports
-  following milestones 10–18. `fit` is available; scout/run/report still fail
+- Run `./check.sh` where loopback sockets are permitted and require no skipped
+  endpoint cases to finish milestone 10 acceptance. No external server or network
+  access is needed; the integration server binds only to loopback with synthetic
+  data, as explicitly requested for this milestone.
+- Implement binary/fork adapters, reproducible evaluation, cached scouting and
+  reports following milestones 11–18. `fit` is available; scout/run/report still fail
   explicitly after parsing and do not perform discovery, evaluation or reporting.
 - Add reviewed published-size golden records before claiming validated fit math.
 
 ## Blocked
 
-Nothing for milestone 9's supported subset. Later work needs reviewed public
-size references and hardware calibration; coding evaluation requires an isolation
-backend. No new dependencies were added or installed.
+Milestone 10 HTTP integration verification is blocked by this environment's
+socket restriction; the tests report explicit skips rather than claiming HTTP
+coverage from in-memory tests. Later work needs reviewed public size references
+and hardware calibration; coding evaluation requires an isolation backend.
+No new dependencies were added or installed; no downloads were performed.
