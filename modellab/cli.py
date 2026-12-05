@@ -18,6 +18,7 @@ from modellab.engines import LlamaCppAdapter, IkLlamaCppAdapter, ServerSettings,
 from modellab.engines import StrataAdapter, OneCatVLLMAdapter, VLLMSettings
 from modellab.engines.strata import load_fork_config
 from modellab.privacy import DEFAULT_MIN_COUNT, private_endpoint_policy
+from modellab.report import ReportError, write_reports
 from modellab.runner import ArtifactDigests, RunJournal, _atomic_json
 from modellab.engines.openai import DEFAULT_CAPABILITIES
 from modellab.engines.openai import OpenAIAdapter
@@ -555,6 +556,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             _fit_arguments(command)
         elif name == "scout":
             _scout_arguments(command)
+        elif name == "report":
+            command.add_argument("--runs-dir", type=Path, required=True, help="Directory holding stored run attempts.")
+            command.add_argument("--run", metavar="ID", help="Render Markdown only for this attempt.")
+            command.add_argument("--csv", type=Path, help="Cross-run CSV path (default: results.csv in the output directory).")
+            command.add_argument("--out", type=Path, help="Output directory (default: the runs directory).")
         elif name == "run":
             suites = command.add_subparsers(dest="suite", required=True)
             speed = suites.add_parser("speed", help="Run a synthetic speed matrix against an explicit endpoint.")
@@ -595,4 +601,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             _print_fit(report)
         return {Decision.FITS: 0, Decision.DOES_NOT_FIT: 1, Decision.INCOMPLETE: 3}[report.decision]
-    parser.error(f"{args.command} is not implemented yet; see docs/DESIGN.md")
+    try:
+        reports, rows = write_reports(args.runs_dir, run_id=args.run, csv_path=args.csv, out_directory=args.out)
+    except ReportError as error:
+        parser.error(str(error))
+    print(f"Wrote Markdown reports ({reports}) and CSV rows ({rows}).")
+    return 0

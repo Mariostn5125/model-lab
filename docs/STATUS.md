@@ -483,6 +483,21 @@
   The skips cover loopback HTTP and live bubblewrap testing in this environment.
   The synthetic scout transport, cache, CLI, and private-run checks passed.
 
+- Milestone 18 adds `modellab report --runs-dir DIR` to render per-attempt
+  Markdown and one cross-run CSV from stored manifests and aggregate results.
+  Reports show fit assumptions and budgets when available, speed medians with
+  spread and sample counts, suite scores, suppression, failures, and runtime
+  limitations. The CSV keeps distinct configurations and uses the latest
+  complete attempt per retry lineage, with a latest-partial fallback. Missing
+  and unsupported metrics use blank CSV cells and `n/a` in Markdown.
+- The report reader validates recognized aggregate records, ignores extra
+  fields and unrelated files, and rejects linked aggregate files. Markdown
+  and CSV writes use atomic replacement. `--run` scopes only Markdown.
+  Golden synthetic fixtures cover byte stability, retry selection, nulls,
+  hardware budgets, and suppression of canary strings.
+  `./check.sh` passed with 297 tests discovered, 253 passed, and 44 existing
+  environment-dependent loopback HTTP and live bubblewrap skips.
+
 ## Next
 
 - Implement published-size validation (milestone 7). Milestones 2–6, 8 and 9
@@ -494,7 +509,6 @@
   endpoint cases to finish milestones 10, 11, 12, 14 and 15 acceptance. No external server or network
   access is needed; the integration server binds only to loopback with synthetic
   data, as explicitly requested for this milestone.
-- Implement Markdown and CSV report rendering in milestone 18.
 - Add reviewed published-size golden records before claiming validated fit math.
 
 ## Blocked

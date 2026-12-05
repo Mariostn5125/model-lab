@@ -1,0 +1,747 @@
+[
+  {
+    "manifest": {
+      "schema_version": 1,
+      "id": "run-11111111111111111111111111111111",
+      "attempt_id": "run-11111111111111111111111111111111",
+      "run_group_id": "run-11111111111111111111111111111111",
+      "retry_of": null,
+      "suite": "speed-v1",
+      "status": "complete",
+      "ended_at_ns": 20,
+      "started_at_ns": 10,
+      "created_at_ns": 10,
+      "source": "synthetic_generated",
+      "reason_code": null,
+      "engine": {
+        "family": "llama.cpp",
+        "version": "b4321",
+        "binary_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "revision": "abcdef1",
+        "settings": {
+          "key_cache_type": "q8_0",
+          "value_cache_type": "f16",
+          "expert_offload": "none",
+          "tensor_split": [
+            1.0,
+            0.5
+          ],
+          "raw_setting": "synthetic-report-canary"
+        },
+        "fork_build": {
+          "fork_id": "-synthetic@abcdef1",
+          "unexpected": "synthetic-report-canary"
+        }
+      },
+      "settings": {
+        "output_tokens": 128,
+        "temperature": 0,
+        "concurrency": 1,
+        "stream": false,
+        "warmups": 2,
+        "repeats": 3,
+        "unknown_setting": "synthetic-report-canary",
+        "contexts": [
+          8192,
+          65536
+        ],
+        "mtp_modes": [
+          "off"
+        ],
+        "model_context_limit": 65664,
+        "seed": 12
+      },
+      "model_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "quantization_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "tokenizer_sha256": null,
+      "prompt_cache": "disabled",
+      "python_version": "3.12.3",
+      "package_git_revision": "cccccccccccccccccccccccccccccccccccccccc",
+      "reproducibility": "partial_unverified_runtime",
+      "seeded_execution": "server_and_hardware_determinism_unverified",
+      "raw_fields": {
+        "prompt": "synthetic-report-canary",
+        "response": "synthetic-report-canary",
+        "private_path": "synthetic-report-canary"
+      },
+      "profile_id": "mixed-v100-rtx4080super",
+      "generator": "synthetic-words-v2-distinct-prefix",
+      "capabilities": {
+        "server_phase_timings": "supported",
+        "ignored": "synthetic-report-canary"
+      },
+      "hardware_budgets": {
+        "host_ram_budget_bytes": 1000000000,
+        "gpus": [
+          {
+            "slot": 1,
+            "usable_vram_bytes": 400000000,
+            "reserved_margin_bytes": 20000000
+          },
+          {
+            "slot": 0,
+            "usable_vram_bytes": 200000000,
+            "reserved_margin_bytes": 10000000
+          }
+        ],
+        "hostname": "synthetic-report-canary"
+      },
+      "fit": {
+        "decision": "incomplete",
+        "calibration": "uncalibrated",
+        "assumptions": [
+          "Placement policy is single_gpu; global tensors use gpu-0; explicit policy overrides the profile's placement suggestion.",
+          "Weight allocations include per-tensor alignment; reserved margins are added once to peak usage.",
+          "synthetic-report-canary"
+        ],
+        "devices": {
+          "gpu-0": {
+            "budget_bytes": 200000000,
+            "reserved_margin_bytes": 10000000,
+            "persistent_bytes": 25000000,
+            "peak_bytes": null,
+            "decision": "incomplete",
+            "private_detail": "synthetic-report-canary"
+          },
+          "host": {
+            "budget_bytes": 1000000000,
+            "reserved_margin_bytes": 0,
+            "persistent_bytes": 0,
+            "peak_bytes": 0,
+            "required_bytes": 0,
+            "remaining_bytes": 1000000000,
+            "decision": "fits"
+          }
+        }
+      }
+    },
+    "results": [
+      {
+        "schema_version": 1,
+        "id": "run-11111111111111111111111111111111-65536-off",
+        "run_id": "run-11111111111111111111111111111111",
+        "case_group_id": "speed-65536-off",
+        "status": "complete",
+        "sample_count": 3,
+        "reason_code": null,
+        "metrics": {
+          "decode_tokens_per_second": {
+            "value": 25.5,
+            "uncertainty": 7.25,
+            "unit": "tokens/s",
+            "unknown": "synthetic-report-canary"
+          },
+          "decode_tokens_per_second_samples": {
+            "value": 3,
+            "uncertainty": null,
+            "unit": "count",
+            "unknown": "synthetic-report-canary"
+          },
+          "prefill_tokens_per_second": {
+            "value": null,
+            "uncertainty": null,
+            "unit": "tokens/s",
+            "unknown": "synthetic-report-canary"
+          },
+          "prefill_tokens_per_second_samples": {
+            "value": 0,
+            "uncertainty": null,
+            "unit": "count",
+            "unknown": "synthetic-report-canary"
+          },
+          "time_to_first_output_ns": {
+            "value": 15000000,
+            "uncertainty": 30000,
+            "unit": "ns",
+            "unknown": "synthetic-report-canary"
+          },
+          "end_to_end_ns": {
+            "value": 90000000,
+            "uncertainty": 300000,
+            "unit": "ns",
+            "unknown": "synthetic-report-canary"
+          },
+          "unrecognized_metric": {
+            "value": 123,
+            "uncertainty": null,
+            "unit": "count",
+            "unknown": "synthetic-report-canary"
+          }
+        },
+        "fit": null,
+        "settings": {
+          "context_tokens": 65664,
+          "output_tokens": 128,
+          "concurrency": 1,
+          "key_cache_type": "f16",
+          "value_cache_type": "f16",
+          "mtp_enabled": false,
+          "engine_options": {
+            "mtp_mode": "off",
+            "input_tokens_requested": "65536",
+            "cache_types": "uncontrolled_schema_placeholders",
+            "measured_attempts": "3",
+            "failure_count": "0",
+            "warmup_failure_count": "0",
+            "error_counts": "{}",
+            "ignored_option": "synthetic-report-canary"
+          }
+        },
+        "ignored_result": "synthetic-report-canary"
+      },
+      {
+        "schema_version": 1,
+        "id": "run-11111111111111111111111111111111-8192-off",
+        "run_id": "run-11111111111111111111111111111111",
+        "case_group_id": "speed-8192-off",
+        "status": "complete",
+        "sample_count": 3,
+        "reason_code": null,
+        "metrics": {
+          "prefill_tokens_per_second": {
+            "value": 180.25,
+            "uncertainty": 20.25,
+            "unit": "tokens/s",
+            "unknown": "synthetic-report-canary"
+          },
+          "prefill_tokens_per_second_samples": {
+            "value": 3,
+            "uncertainty": null,
+            "unit": "count",
+            "unknown": "synthetic-report-canary"
+          },
+          "decode_tokens_per_second": {
+            "value": 50.5,
+            "uncertainty": 2,
+            "unit": "tokens/s",
+            "unknown": "synthetic-report-canary"
+          },
+          "decode_tokens_per_second_samples": {
+            "value": 2,
+            "uncertainty": null,
+            "unit": "count",
+            "unknown": "synthetic-report-canary"
+          },
+          "end_to_end_output_tokens_per_second": {
+            "value": 45,
+            "uncertainty": 3,
+            "unit": "tokens/s",
+            "unknown": "synthetic-report-canary"
+          },
+          "end_to_end_output_tokens_per_second_samples": {
+            "value": 3,
+            "uncertainty": null,
+            "unit": "count",
+            "unknown": "synthetic-report-canary"
+          },
+          "failure_count": {
+            "value": 0,
+            "uncertainty": null,
+            "unit": "count",
+            "unknown": "synthetic-report-canary"
+          }
+        },
+        "fit": null,
+        "settings": {
+          "context_tokens": 8320,
+          "output_tokens": 128,
+          "concurrency": 1,
+          "key_cache_type": "f16",
+          "value_cache_type": "f16",
+          "mtp_enabled": false,
+          "engine_options": {
+            "mtp_mode": "off",
+            "input_tokens_requested": "8192",
+            "cache_types": "uncontrolled_schema_placeholders",
+            "measured_attempts": "3",
+            "failure_count": "0",
+            "warmup_failure_count": "0",
+            "error_counts": "{}",
+            "ignored_option": "synthetic-report-canary"
+          }
+        },
+        "ignored_result": "synthetic-report-canary"
+      }
+    ]
+  },
+  {
+    "manifest": {
+      "schema_version": 1,
+      "id": "run-22222222222222222222222222222222",
+      "attempt_id": "run-22222222222222222222222222222222",
+      "run_group_id": "run-11111111111111111111111111111111",
+      "retry_of": "run-11111111111111111111111111111111",
+      "suite": "speed-v1",
+      "status": "partial",
+      "ended_at_ns": 40,
+      "started_at_ns": 10,
+      "created_at_ns": 10,
+      "source": "synthetic_generated",
+      "reason_code": "interrupted",
+      "engine": {
+        "family": "llama.cpp",
+        "version": "b4321",
+        "binary_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "revision": "abcdef1",
+        "settings": {
+          "key_cache_type": "q8_0",
+          "value_cache_type": "f16",
+          "expert_offload": "none",
+          "tensor_split": [
+            1.0,
+            0.5
+          ],
+          "raw_setting": "synthetic-report-canary"
+        },
+        "fork_build": {
+          "fork_id": "-synthetic@abcdef1",
+          "unexpected": "synthetic-report-canary"
+        }
+      },
+      "settings": {
+        "output_tokens": 128,
+        "temperature": 0,
+        "concurrency": 1,
+        "stream": false,
+        "warmups": 2,
+        "repeats": 3,
+        "unknown_setting": "synthetic-report-canary",
+        "contexts": [
+          8192,
+          65536
+        ],
+        "mtp_modes": [
+          "off"
+        ],
+        "model_context_limit": 65664,
+        "seed": 12
+      },
+      "model_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "quantization_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "tokenizer_sha256": null,
+      "prompt_cache": "disabled",
+      "python_version": "3.12.3",
+      "package_git_revision": "cccccccccccccccccccccccccccccccccccccccc",
+      "reproducibility": "partial_unverified_runtime",
+      "seeded_execution": "server_and_hardware_determinism_unverified",
+      "raw_fields": {
+        "prompt": "synthetic-report-canary",
+        "response": "synthetic-report-canary",
+        "private_path": "synthetic-report-canary"
+      },
+      "profile_id": "mixed-v100-rtx4080super",
+      "generator": "synthetic-words-v2-distinct-prefix",
+      "capabilities": {
+        "server_phase_timings": "supported",
+        "ignored": "synthetic-report-canary"
+      },
+      "hardware_budgets": {
+        "host_ram_budget_bytes": 1000000000,
+        "gpus": [
+          {
+            "slot": 1,
+            "usable_vram_bytes": 400000000,
+            "reserved_margin_bytes": 20000000
+          },
+          {
+            "slot": 0,
+            "usable_vram_bytes": 200000000,
+            "reserved_margin_bytes": 10000000
+          }
+        ],
+        "hostname": "synthetic-report-canary"
+      },
+      "fit": {
+        "decision": "incomplete",
+        "calibration": "uncalibrated",
+        "assumptions": [
+          "Placement policy is single_gpu; global tensors use gpu-0; explicit policy overrides the profile's placement suggestion.",
+          "Weight allocations include per-tensor alignment; reserved margins are added once to peak usage.",
+          "synthetic-report-canary"
+        ],
+        "devices": {
+          "gpu-0": {
+            "budget_bytes": 200000000,
+            "reserved_margin_bytes": 10000000,
+            "persistent_bytes": 25000000,
+            "peak_bytes": null,
+            "decision": "incomplete",
+            "private_detail": "synthetic-report-canary"
+          },
+          "host": {
+            "budget_bytes": 1000000000,
+            "reserved_margin_bytes": 0,
+            "persistent_bytes": 0,
+            "peak_bytes": 0,
+            "required_bytes": 0,
+            "remaining_bytes": 1000000000,
+            "decision": "fits"
+          }
+        }
+      }
+    },
+    "results": [
+      {
+        "schema_version": 1,
+        "id": "run-22222222222222222222222222222222-8192-off",
+        "run_id": "run-22222222222222222222222222222222",
+        "case_group_id": "speed-8192-off",
+        "status": "partial",
+        "sample_count": 1,
+        "reason_code": "measurement_in_progress",
+        "metrics": {
+          "prefill_tokens_per_second": {
+            "value": 120,
+            "uncertainty": 0,
+            "unit": "tokens/s",
+            "unknown": "synthetic-report-canary"
+          },
+          "prefill_tokens_per_second_samples": {
+            "value": 1,
+            "uncertainty": null,
+            "unit": "count",
+            "unknown": "synthetic-report-canary"
+          },
+          "decode_tokens_per_second": {
+            "value": null,
+            "uncertainty": null,
+            "unit": "tokens/s",
+            "unknown": "synthetic-report-canary"
+          }
+        },
+        "fit": null,
+        "settings": {
+          "context_tokens": 8320,
+          "output_tokens": 128,
+          "concurrency": 1,
+          "key_cache_type": "f16",
+          "value_cache_type": "f16",
+          "mtp_enabled": false,
+          "engine_options": {
+            "mtp_mode": "off",
+            "input_tokens_requested": "8192",
+            "cache_types": "uncontrolled_schema_placeholders",
+            "measured_attempts": "1",
+            "failure_count": "0",
+            "warmup_failure_count": "0",
+            "error_counts": "{}",
+            "ignored_option": "synthetic-report-canary"
+          }
+        },
+        "ignored_result": "synthetic-report-canary"
+      }
+    ]
+  },
+  {
+    "manifest": {
+      "schema_version": 1,
+      "id": "run-33333333333333333333333333333333",
+      "attempt_id": "run-33333333333333333333333333333333",
+      "run_group_id": "run-33333333333333333333333333333333",
+      "retry_of": null,
+      "suite": "speed-v1",
+      "status": "partial",
+      "ended_at_ns": 30,
+      "started_at_ns": 10,
+      "created_at_ns": 10,
+      "source": "synthetic_generated",
+      "reason_code": "incomplete_matrix",
+      "engine": {
+        "family": "ik_llama.cpp",
+        "version": "b4322",
+        "revision": "abcdef2",
+        "binary_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "settings": {
+          "key_cache_type": "q4_0",
+          "value_cache_type": "q4_0"
+        }
+      },
+      "settings": {
+        "output_tokens": 128,
+        "temperature": 0,
+        "concurrency": 1,
+        "stream": false,
+        "warmups": 0,
+        "repeats": 1,
+        "unknown_setting": "synthetic-report-canary",
+        "contexts": [
+          32768
+        ],
+        "mtp_modes": [
+          "on"
+        ]
+      },
+      "model_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "quantization_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "tokenizer_sha256": null,
+      "prompt_cache": "distinct_prompts",
+      "python_version": "3.12.3",
+      "package_git_revision": "cccccccccccccccccccccccccccccccccccccccc",
+      "reproducibility": "partial_unverified_runtime",
+      "seeded_execution": "server_and_hardware_determinism_unverified",
+      "raw_fields": {
+        "prompt": "synthetic-report-canary",
+        "response": "synthetic-report-canary",
+        "private_path": "synthetic-report-canary"
+      }
+    },
+    "results": [
+      {
+        "schema_version": 1,
+        "id": "run-33333333333333333333333333333333-32768-on",
+        "run_id": "run-33333333333333333333333333333333",
+        "case_group_id": "speed-32768-on",
+        "status": "unsupported",
+        "sample_count": 0,
+        "reason_code": "unsupported_feature_mtp_control",
+        "metrics": {
+          "prefill_tokens_per_second": {
+            "value": null,
+            "uncertainty": null,
+            "unit": "tokens/s",
+            "unknown": "synthetic-report-canary"
+          },
+          "decode_tokens_per_second": {
+            "value": null,
+            "uncertainty": null,
+            "unit": "tokens/s",
+            "unknown": "synthetic-report-canary"
+          }
+        },
+        "fit": null,
+        "settings": {
+          "context_tokens": 32896,
+          "output_tokens": 128,
+          "concurrency": 1,
+          "key_cache_type": "f16",
+          "value_cache_type": "f16",
+          "mtp_enabled": true,
+          "engine_options": {
+            "mtp_mode": "on",
+            "input_tokens_requested": "32768",
+            "cache_types": "uncontrolled_schema_placeholders",
+            "measured_attempts": "0",
+            "failure_count": "0",
+            "warmup_failure_count": "0",
+            "error_counts": "{}",
+            "ignored_option": "synthetic-report-canary"
+          }
+        },
+        "ignored_result": "synthetic-report-canary"
+      }
+    ]
+  },
+  {
+    "manifest": {
+      "schema_version": 1,
+      "id": "run-44444444444444444444444444444444",
+      "attempt_id": "run-44444444444444444444444444444444",
+      "run_group_id": "run-44444444444444444444444444444444",
+      "retry_of": null,
+      "suite": "writing-v1",
+      "status": "complete",
+      "ended_at_ns": 50,
+      "started_at_ns": 10,
+      "created_at_ns": 10,
+      "source": "synthetic_builtin",
+      "reason_code": null,
+      "engine": {
+        "family": "openai_compatible",
+        "version": null,
+        "binary_sha256": null,
+        "extra": "synthetic-report-canary"
+      },
+      "settings": {
+        "output_tokens": 128,
+        "temperature": 0,
+        "concurrency": 1,
+        "stream": false,
+        "warmups": 0,
+        "repeats": 1,
+        "unknown_setting": "synthetic-report-canary",
+        "judge_mode": "self_judged",
+        "judge_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "baseline_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+        "baseline_adapter": "separate_endpoint",
+        "judge_adapter": "candidate_endpoint",
+        "rubric": "task-fulfillment-v1",
+        "judge_template": "json-pair-v1",
+        "judge_max_tokens": 64,
+        "judge_temperature": 0,
+        "judgments_per_pair": 2,
+        "seed": 3
+      },
+      "model_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "quantization_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "tokenizer_sha256": null,
+      "prompt_cache": "uncontrolled",
+      "python_version": "3.12.3",
+      "package_git_revision": "cccccccccccccccccccccccccccccccccccccccc",
+      "reproducibility": "partial_unverified_runtime",
+      "seeded_execution": "server_and_hardware_determinism_unverified",
+      "raw_fields": {
+        "prompt": "synthetic-report-canary",
+        "response": "synthetic-report-canary",
+        "private_path": "synthetic-report-canary"
+      }
+    },
+    "results": [
+      {
+        "schema_version": 1,
+        "id": "run-44444444444444444444444444444444-aggregate",
+        "run_id": "run-44444444444444444444444444444444",
+        "case_group_id": "writing-aggregate",
+        "status": "complete",
+        "sample_count": 8,
+        "reason_code": null,
+        "metrics": {
+          "wins": {
+            "value": 3,
+            "uncertainty": null,
+            "unit": "count",
+            "unknown": "synthetic-report-canary"
+          },
+          "ties": {
+            "value": 8,
+            "uncertainty": null,
+            "unit": "count",
+            "unknown": "synthetic-report-canary"
+          },
+          "losses": {
+            "value": 3,
+            "uncertainty": null,
+            "unit": "count",
+            "unknown": "synthetic-report-canary"
+          },
+          "invalid_verdicts": {
+            "value": 2,
+            "uncertainty": null,
+            "unit": "count",
+            "unknown": "synthetic-report-canary"
+          },
+          "abstentions": {
+            "value": 0,
+            "uncertainty": null,
+            "unit": "count",
+            "unknown": "synthetic-report-canary"
+          },
+          "win_rate": {
+            "value": 0.21428571428571427,
+            "uncertainty": null,
+            "unit": "fraction",
+            "unknown": "synthetic-report-canary"
+          },
+          "order_comparisons": {
+            "value": 6,
+            "uncertainty": null,
+            "unit": "count",
+            "unknown": "synthetic-report-canary"
+          },
+          "order_bias": {
+            "value": -0.5,
+            "uncertainty": null,
+            "unit": "fraction",
+            "unknown": "synthetic-report-canary"
+          }
+        },
+        "fit": null,
+        "settings": {
+          "context_tokens": 1,
+          "output_tokens": 128,
+          "concurrency": 1,
+          "key_cache_type": "f16",
+          "value_cache_type": "f16",
+          "mtp_enabled": false,
+          "engine_options": {
+            "suite": "writing-v1",
+            "context_tokens": "unmeasured_schema_placeholder",
+            "cache_types": "uncontrolled_schema_placeholders",
+            "mtp_mode": "uncontrolled",
+            "judge_mode": "self_judged"
+          }
+        },
+        "private_per_case_rows": [
+          "synthetic-report-canary"
+        ]
+      }
+    ]
+  },
+  {
+    "manifest": {
+      "schema_version": 1,
+      "id": "run-55555555555555555555555555555555",
+      "attempt_id": "run-55555555555555555555555555555555",
+      "run_group_id": "run-55555555555555555555555555555555",
+      "retry_of": null,
+      "suite": "reasoning-v1",
+      "status": "complete",
+      "ended_at_ns": 60,
+      "started_at_ns": 10,
+      "created_at_ns": 10,
+      "source": "private",
+      "reason_code": null,
+      "engine": {
+        "family": "openai_compatible",
+        "version": null,
+        "binary_sha256": null,
+        "extra": "synthetic-report-canary"
+      },
+      "settings": {
+        "output_tokens": 128,
+        "temperature": 0,
+        "concurrency": 1,
+        "stream": false,
+        "warmups": 0,
+        "repeats": 1,
+        "unknown_setting": "synthetic-report-canary"
+      },
+      "model_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "quantization_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "tokenizer_sha256": null,
+      "prompt_cache": "uncontrolled",
+      "python_version": "3.12.3",
+      "package_git_revision": "cccccccccccccccccccccccccccccccccccccccc",
+      "reproducibility": "partial_unverified_runtime",
+      "seeded_execution": "server_and_hardware_determinism_unverified",
+      "raw_fields": {
+        "prompt": "synthetic-report-canary",
+        "response": "synthetic-report-canary",
+        "private_path": "synthetic-report-canary"
+      },
+      "min_count": 5,
+      "capabilities": {
+        "private_endpoint": "private_network"
+      }
+    },
+    "results": [
+      {
+        "schema_version": 1,
+        "id": "run-55555555555555555555555555555555-aggregate",
+        "run_id": "run-55555555555555555555555555555555",
+        "case_group_id": "reasoning-aggregate",
+        "status": "complete",
+        "sample_count": 0,
+        "reason_code": "group_suppressed",
+        "metrics": {},
+        "fit": null,
+        "settings": {
+          "context_tokens": 1,
+          "output_tokens": 128,
+          "concurrency": 1,
+          "key_cache_type": "f16",
+          "value_cache_type": "f16",
+          "mtp_enabled": false,
+          "engine_options": {
+            "suite": "reasoning-v1",
+            "context_tokens": "unmeasured_schema_placeholder",
+            "cache_types": "uncontrolled_schema_placeholders",
+            "mtp_mode": "uncontrolled"
+          }
+        },
+        "private_per_case_rows": [
+          "synthetic-report-canary"
+        ]
+      }
+    ]
+  }
+]

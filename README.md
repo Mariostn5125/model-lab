@@ -10,7 +10,7 @@ For a given model, quantization and engine it answers three questions:
 
 ## Parts
 
-- `scout`: finds new models, quantizations and engine forks that fit the configured GPUs
+- `scout`: discovers models, quantizations and engine forks and screens candidates against a hardware profile
 - `fit`: memory calculator for dense and MoE models (expert offload, KV cache types, context length)
 - `run`: drives an OpenAI-compatible server or an engine binary and records the results
 - `report`: Markdown reports and one results table across runs
@@ -18,6 +18,29 @@ For a given model, quantization and engine it answers three questions:
 ## Data
 
 Test cases in this repository are synthetic. Real evaluation data stays outside the repository and is passed in at run time; only aggregate scores are written back.
+
+## Usage
+
+Run these commands from the checkout. Supply your own GGUF file and configured
+model endpoint for the first two commands.
+
+```sh
+./bin/modellab fit --profile profiles/rtx4080super-16g.toml --gguf model.gguf --context 4096
+./bin/modellab run reasoning --model synthetic-model --base-url http://example.com
+./bin/modellab scout --profile profiles/rtx4080super-16g.toml --query gguf
+./bin/modellab report --runs-dir runs
+```
+
+`fit` reads GGUF metadata and reports incomplete estimates when engine allowances
+are unknown. `run` supports speed, tools, reasoning, coding, and writing.
+`scout --offline` uses previously cached metadata, including stale entries with
+their age.
+
+`report` reads stored aggregates and writes `runs/<attempt>/report.md` and
+`runs/results.csv`. Use `--run ID` to render Markdown for a single attempt.
+The CSV still covers all lineages and uses the latest complete attempt in each
+lineage, or the latest partial attempt when none is complete. Use `--out DIR`
+to change the output directory and `--csv PATH` to change the CSV location.
 
 ## Development
 
@@ -30,7 +53,6 @@ python3 -m modellab --help
 ```
 
 Add this checkout's `bin` directory to your shell's `PATH` to invoke `modellab`
-directly. The four subcommands currently provide help and exit with an explicit
-not-implemented error when invoked; they do not perform model work yet.
+directly.
 
 See [the build plan](docs/DESIGN.md) and [current status](docs/STATUS.md).
