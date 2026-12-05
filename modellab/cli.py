@@ -2,6 +2,7 @@
 
 import argparse
 from collections.abc import Sequence
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from modellab.engines import Support
 from modellab.engines import LlamaCppAdapter, IkLlamaCppAdapter, ServerSettings, ServerError
 from modellab.engines import StrataAdapter, OneCatVLLMAdapter, VLLMSettings
 from modellab.engines.strata import load_fork_config
-from modellab.privacy import DEFAULT_MIN_COUNT, local_endpoint
+from modellab.privacy import DEFAULT_MIN_COUNT, private_endpoint_policy
 from modellab.runner import ArtifactDigests
 from modellab.engines.openai import DEFAULT_CAPABILITIES
 from modellab.engines.openai import OpenAIAdapter
@@ -199,13 +200,15 @@ def _speed(args: argparse.Namespace) -> int:
 
 def _suite_arguments(parser: argparse.ArgumentParser) -> None:
     _managed_arguments(parser)
-    parser.add_argument("--base-url", help="Runtime endpoint. Private cases require an explicit loopback URL or a managed engine.")
+    parser.add_argument("--base-url", help="Runtime endpoint. Private cases require a permitted literal IP URL or a managed engine.")
     parser.add_argument("--api-key", help="Runtime key. Synthetic runs can also use MODELLAB_OPENAI_API_KEY.")
     parser.add_argument("--model", required=True, help="Runtime alias for openai, local model path for managed engines; never persisted.")
     cases = parser.add_mutually_exclusive_group()
     cases.add_argument("--cases", type=Path, help="Synthetic JSON cases inside this workspace. Defaults to the built-in suite.")
     cases.add_argument("--private-cases", type=Path, help="Private JSON cases outside this workspace. Requires --scratch-dir.")
     parser.add_argument("--scratch-dir", type=Path, help="Scratch directory outside this workspace for private cases.")
+    parser.add_argument("--private-endpoint-network", action="append", default=[], metavar="CIDR",
+                        help="Allow a literal IP endpoint in this private or loopback CIDR. Repeat to add networks.")
     parser.add_argument("--min-count", type=_bytes, default=DEFAULT_MIN_COUNT,
                         help="Minimum evaluated cases for publishing a private aggregate (default: 5).")
     parser.add_argument("--output-tokens", type=_bytes, default=256)
@@ -218,17 +221,20 @@ def _suite(args: argparse.Namespace) -> int:
     private = args.private_cases is not None
     if private != (args.scratch_dir is not None):
         raise ValueError("private cases and scratch directory must be supplied together")
-    if private and args.engine == "openai":
-        local_endpoint(args.base_url)
-    artifacts = _artifacts(args)
-    profile = load_profile(args.profile) if args.profile is not None else None
-    managed = _managed_adapter(args, profile=profile)
-    key = "" if private and args.api_key is None else args.api_key
-    with (managed if managed is not None else OpenAIAdapter(args.base_url, key, timeout_seconds=args.timeout)) as adapter:
-        run = run_suite(adapter, managed.model_id if managed is not None else args.model, args.suite, cases_path=args.cases,
-                        private_cases=args.private_cases, scratch_dir=args.scratch_dir, private_base_url=args.base_url,
-                        min_count=args.min_count, runs_directory=args.runs_dir, output_tokens=args.output_tokens,
-                        artifacts=artifacts, retry_of=args.retry_of, profile=profile)
+    if args.private_endpoint_network and not private:
+        raise ValueError("private endpoint networks require private cases")
+    policy = (private_endpoint_policy(args.base_url, args.private_endpoint_network, managed=args.engine != "openai")
+              if private else nullcontext())
+    with policy:
+        artifacts = _artifacts(args)
+        profile = load_profile(args.profile) if args.profile is not None else None
+        managed = _managed_adapter(args, profile=profile)
+        key = "" if private and args.api_key is None else args.api_key
+        with (managed if managed is not None else OpenAIAdapter(args.base_url, key, timeout_seconds=args.timeout)) as adapter:
+            run = run_suite(adapter, managed.model_id if managed is not None else args.model, args.suite, cases_path=args.cases,
+                            private_cases=args.private_cases, scratch_dir=args.scratch_dir, private_base_url=args.base_url,
+                            min_count=args.min_count, runs_directory=args.runs_dir, output_tokens=args.output_tokens,
+                            artifacts=artifacts, retry_of=args.retry_of, profile=profile)
     _print_v100_preflight(run.v100_preflight)
     if run.result is None or not run.result.metrics:
         print(f"{run.id}: {run.status}; aggregate unavailable")

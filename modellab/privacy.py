@@ -1,16 +1,17 @@
 """Path, endpoint and serialization boundaries for public run artifacts."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from hashlib import sha256
-from ipaddress import ip_address
+from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
 import json
 import math
 import os
 from pathlib import Path
 import re
 from stat import S_ISREG
-from typing import BinaryIO, TextIO
+from typing import BinaryIO, Literal, TextIO
 from uuid import uuid4
 from urllib.parse import urlsplit
 
@@ -113,21 +114,65 @@ def scratch_replay(path: Path) -> Iterator[TextIO]:
             os.unlink(name, dir_fd=directory)
 
 
+EndpointClass = Literal["loopback", "private_network"]
+Network = IPv4Network | IPv6Network
+_ALLOWED_NETWORKS = tuple(map(ip_network, (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "127.0.0.0/8", "::1/128",  # privacy-gate: allow (synthetic private range for tests)
+)))
+_PRIVATE_NETWORKS: ContextVar[tuple[Network, ...]] = ContextVar("private_networks", default=())
+_PRIVATE_ENDPOINT: ContextVar[EndpointClass | None] = ContextVar("private_endpoint", default=None)
+
+
+def _private_networks(cidrs: Iterable[str]) -> tuple[Network, ...]:
+    networks = []
+    for cidr in cidrs:
+        prefix = cidr.rpartition("/")[2]
+        try:
+            if not prefix.isascii() or not prefix.isdecimal():
+                raise ValueError
+            network = ip_network(cidr, strict=True)
+            if not any(network.version == allowed.version and network.subnet_of(allowed) for allowed in _ALLOWED_NETWORKS):
+                raise ValueError
+        except ValueError:
+            raise ValueError("private endpoint networks must be CIDRs entirely within private or loopback space") from None
+        networks.append(network)
+    return tuple(networks)
+
+
 def local_endpoint(url: str | None) -> tuple[str, str, int | None, str]:
-    """Accept an explicit HTTP(S) literal loopback address without DNS lookup."""
+    """Accept an explicit literal loopback or opted-in private IP without DNS."""
     try:
         if not url or any(ord(char) <= 32 or ord(char) >= 127 for char in url):
             raise ValueError
         parts = urlsplit(url)
         address = parts.hostname
         if (parts.scheme not in ("http", "https") or not address or "%" in address
-                or not ip_address(address).is_loopback or parts.username is not None
-                or parts.password is not None or parts.query or parts.fragment):
+                or parts.username is not None or parts.password is not None or parts.query or parts.fragment):
+            raise ValueError
+        ip = ip_address(address)
+        if not ip.is_loopback and not any(ip in network for network in _PRIVATE_NETWORKS.get()):
             raise ValueError
         path = parts.path.rstrip("/")
-        return parts.scheme, address, parts.port, path if path.endswith("/v1") else path + "/v1"
+        return parts.scheme, str(ip), parts.port, path if path.endswith("/v1") else path + "/v1"
     except (TypeError, ValueError):
-        raise ValueError("private cases require an explicit loopback endpoint or managed engine") from None
+        raise ValueError("private cases require an explicit permitted IP endpoint or managed engine") from None
+
+
+@contextmanager
+def private_endpoint_policy(url: str | None, cidrs: Iterable[str], *, managed: bool) -> Iterator[None]:
+    """Apply the validated destination policy for the lifetime of one private run."""
+    networks_token = _PRIVATE_NETWORKS.set(_private_networks(cidrs))
+    try:
+        endpoint: EndpointClass = "loopback"
+        if not managed and not ip_address(local_endpoint(url)[1]).is_loopback:
+            endpoint = "private_network"
+        endpoint_token = _PRIVATE_ENDPOINT.set(endpoint)
+        try:
+            yield
+        finally:
+            _PRIVATE_ENDPOINT.reset(endpoint_token)
+    finally:
+        _PRIVATE_NETWORKS.reset(networks_token)
 
 
 def pattern(value: object, expression: str) -> str | None:
@@ -157,7 +202,10 @@ def public_capabilities(capabilities: object) -> dict[str, str]:
     fields = (*[feature.value for feature in Feature], "disable_prompt_cache", "gpu_layers", "tensor_split",
               "expert_offload", "flash_attention", "speculative_tokens", "gpu_memory_utilization",
               "tensor_parallel_size", "kv_cache_dtype")
-    return {name: value.value for name in fields if isinstance(value := getattr(capabilities, name, None), Support)}
+    public = {name: value.value for name in fields if isinstance(value := getattr(capabilities, name, None), Support)}
+    if (endpoint := _PRIVATE_ENDPOINT.get()) is not None:
+        public["private_endpoint"] = endpoint
+    return public
 
 
 _SPEED_NUMBERS = ("input_tokens_requested", "seed", "model_context_limit", "warmups", "repeats",

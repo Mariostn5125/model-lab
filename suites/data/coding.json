@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "suite": "coding",
+  "cases": [
+    {
+      "id": "rotate-left",
+      "prompt": "Implement rotate_left(values, steps). Return a new list rotated left by steps positions, wrapping as needed. Negative steps rotate right. An empty list returns an empty list.",
+      "function": "rotate_left",
+      "tests": [
+        {"args": [[1, 2, 3], 1], "expected": [2, 3, 1]},
+        {"args": [[1, 2, 3], -1], "expected": [3, 1, 2]},
+        {"args": [[1, 2], 5], "expected": [2, 1]},
+        {"args": [[], 100], "expected": []}
+      ]
+    },
+    {
+      "id": "longest-run",
+      "prompt": "Implement longest_run(values). Return the length of the longest contiguous run of equal integers, or zero for an empty list.",
+      "function": "longest_run",
+      "tests": [
+        {"args": [[1, 1, 3, 3, 3, 1]], "expected": 3},
+        {"args": [[-5]], "expected": 1},
+        {"args": [[1, 2, 1, 2]], "expected": 1},
+        {"args": [[]], "expected": 0}
+      ]
+    },
+    {
+      "id": "visible-fields",
+      "prompt": "Implement visible_fields(record). Return a dictionary containing entries whose string keys do not start with an underscore. Keep the corresponding values unchanged.",
+      "function": "visible_fields",
+      "tests": [
+        {"args": [{"a": 0, "_b": 1, "c": [2]}], "expected": {"a": 0, "c": [2]}},
+        {"args": [{"": 1, "__": 2}], "expected": {"": 1}},
+        {"args": [{}], "expected": {}}
+      ]
+    },
+    {
+      "id": "overlap-count",
+      "prompt": "Implement overlap_count(haystack, needle). Count all starting positions at which a nonempty needle occurs, including overlapping matches. An empty needle has count zero. Match case exactly.",
+      "function": "overlap_count",
+      "tests": [
+        {"args": ["aaaa", "aa"], "expected": 3},
+        {"args": ["AaAa", "Aa"], "expected": 2},
+        {"args": ["", "a"], "expected": 0},
+        {"args": ["aba", ""], "expected": 0}
+      ]
+    },
+    {
+      "id": "interval-intersection",
+      "prompt": "Implement intersection(first, second). Each input is a pair [low, high] with low <= high, representing a closed integer interval. Return [low, high] for their intersection, or an empty list if they do not intersect.",
+      "function": "intersection",
+      "tests": [
+        {"args": [[1, 5], [2, 8]], "expected": [2, 5]},
+        {"args": [[-4, -2], [-2, 3]], "expected": [-2, -2]},
+        {"args": [[0, 0], [1, 1]], "expected": []}
+      ]
+    },
+    {
+      "id": "round-robin",
+      "prompt": "Implement round_robin(groups). Return a list containing the first element of each nonempty group, then the second element of each group that has one, and so on. Maintain group order and skip exhausted groups.",
+      "function": "round_robin",
+      "tests": [
+        {"args": [[[1, 4], [], [2, 5, 6], [3]]], "expected": [1, 2, 3, 4, 5, 6]},
+        {"args": [[[], []]], "expected": []},
+        {"args": [[[0, 1]]], "expected": [0, 1]}
+      ]
+    },
+    {
+      "id": "join-words",
+      "prompt": "Implement join_words(words, separator). Join the words with separator after trimming each word and dropping words that become empty. Keep the remaining words in original order.",
+      "function": "join_words",
+      "tests": [
+        {"args": [[" red ", " ", "blue"], "/"], "expected": "red/blue"},
+        {"args": [[], ","], "expected": ""},
+        {"args": [[" a ", " b "], ""], "expected": "ab"}
+      ]
+    },
+    {
+      "id": "running-mean",
+      "prompt": "Implement running_mean(values). Return a list where element i is the arithmetic mean of input values from index zero through i. Return an empty list for empty input.",
+      "function": "running_mean",
+      "tests": [
+        {"args": [[2, 3, 7]], "expected": [2, 2.5, 4]},
+        {"args": [[0, -4]], "expected": [0, -2]},
+        {"args": [[]], "expected": []}
+      ]
+    }
+  ]
+}

@@ -5,12 +5,12 @@ import csv
 from dataclasses import replace
 from hashlib import sha256
 from io import StringIO
-from ipaddress import IPv4Address
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from modellab import privacy
 from modellab.cli import main
@@ -25,7 +25,7 @@ PROMPT = "synthetic-prompt-canary"
 RESPONSE = "synthetic-response-canary"
 ERROR = "synthetic-error-canary"
 ALIAS = "synthetic-alias-canary"
-URL = f"http://{IPv4Address(0x7f000001)}/synthetic-endpoint-canary"
+URL = "http://127.0.0.1/synthetic-endpoint-canary"
 PATH = "synthetic-symlink-canary"
 MODEL_DIGEST = "1" * 64
 QUANT_DIGEST = "2" * 64
@@ -50,6 +50,7 @@ class PrivateRunTests(unittest.TestCase):
         self.enterContext(patch.object(privacy, "WORKSPACE", self.workspace))
         self.enterContext(patch("modellab.engines.openai.build_opener", return_value=self))
         self.generated = 0
+        self.url = URL
         self.requests = 0
         self.cancel_at: int | None = None
         self.fail_at: int | None = None
@@ -65,7 +66,7 @@ class PrivateRunTests(unittest.TestCase):
 
     def open(self, request, timeout: float) -> MemoryResponse:
         self.requests += 1
-        self.assertTrue(request.full_url.startswith(URL + "/v1/"))
+        self.assertTrue(request.full_url.startswith(self.url + "/v1/"))
         self.assertIsNone(request.get_header("Authorization"))
         if request.data is None:
             value = {"data": [{"id": ALIAS}]}
@@ -85,7 +86,7 @@ class PrivateRunTests(unittest.TestCase):
         return MemoryResponse(json.dumps(value).encode(), 200, "application/json")
 
     def args(self, output_root: Path, *, cases: Path | None = None, scratch: Path | None = None) -> list[str]:
-        return ["run", "reasoning", "--model", ALIAS, "--base-url", URL,
+        return ["run", "reasoning", "--model", ALIAS, "--base-url", self.url,
                 "--private-cases", str(cases or self.cases_link),
                 "--scratch-dir", str(scratch or self.scratch_link), "--runs-dir", str(output_root),
                 "--model-sha256", MODEL_DIGEST, "--quantization-sha256", QUANT_DIGEST]
@@ -100,7 +101,7 @@ class PrivateRunTests(unittest.TestCase):
 
     def assert_public_files_clean(self) -> None:
         dataset_digest = sha256(self.case_file.read_bytes()).hexdigest()
-        canaries = (PROMPT, RESPONSE, ERROR, ALIAS, URL, "synthetic-endpoint-canary", PATH,
+        canaries = (PROMPT, RESPONSE, ERROR, ALIAS, self.url, urlsplit(self.url).hostname, "synthetic-endpoint-canary", PATH,
                     str(self.case_file), str(self.scratch), dataset_digest, "synthetic-case-")
         for root in (self.workspace / "runs", self.workspace / "results"):
             for path in root.rglob("*"):
@@ -109,6 +110,42 @@ class PrivateRunTests(unittest.TestCase):
                     for canary in canaries:
                         self.assertNotIn(canary, stored, path.name)
                     self.assertIn(path.name, ("manifest.json", "results.json"))
+
+    def test_explicit_private_lan_is_scoped_and_public_only_records_class(self) -> None:
+        self.url = "http://10.0.0.42/synthetic-endpoint-canary"  # privacy-gate: allow (synthetic private range for tests)
+        root = self.workspace / "results"
+        args = self.args(root)
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as caught:
+            main(args)
+        self.assertEqual(caught.exception.code, 2)
+        self.assertFalse(root.exists())
+        self.assertEqual(self.requests, 0)
+        options = ["--private-endpoint-network", "fd00::/8", "--private-endpoint-network", "10.0.0.0/8"]  # privacy-gate: allow (synthetic private range for tests)
+        attempt = self.run_cli(args + options, 0)
+        raw = (root / attempt / "manifest.json").read_text()
+        self.assertEqual(json.loads(raw)["capabilities"]["private_endpoint"], "private_network")
+        for cidr in options[1::2]:
+            self.assertNotIn(cidr, raw)
+        with self.assertRaises(ValueError):
+            privacy.local_endpoint(self.url)
+        self.assert_public_files_clean()
+
+    def test_lan_rejects_non_private_cidrs_and_unlisted_or_nonliteral_endpoints(self) -> None:
+        root = self.workspace / "runs"
+        for cidr in ("192.0.2.0/24", "10.0.0.0/7", "::/0", "fe80::/10", "10.0.0.0", "10.0.0.0/255.0.0.0", "10.0.0.1/8"):  # privacy-gate: allow (synthetic private range for tests)
+            with self.subTest(cidr=cidr), redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit) as caught:
+                main(self.args(root) + ["--private-endpoint-network", cidr])
+            self.assertEqual(caught.exception.code, 2)
+            self.assertNotIn(cidr, errors.getvalue())
+        for self.url in ("http://192.0.2.1", "http://example.com", "http://10.2.0.42"):  # privacy-gate: allow (synthetic private range for tests)
+            with self.subTest(url=self.url), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as caught:
+                main(self.args(root) + ["--private-endpoint-network", "10.1.0.0/16"])  # privacy-gate: allow (synthetic private range for tests)
+            self.assertEqual(caught.exception.code, 2)
+        self.assertFalse(root.exists())
+        self.assertEqual(self.requests, 0)
+        ipv6_url, ipv6_host, ipv6_network = "http://[fd00::2]", "fd00::2", "fc00::/7"  # privacy-gate: allow (synthetic private range for tests)
+        with privacy.private_endpoint_policy(ipv6_url, [ipv6_network], managed=False):
+            self.assertEqual(privacy.local_endpoint(ipv6_url)[1], ipv6_host)
 
     def test_completed_and_failed_private_runs_keep_only_public_aggregates(self) -> None:
         root = self.workspace / "runs"
@@ -121,6 +158,7 @@ class PrivateRunTests(unittest.TestCase):
         manifest = json.loads((root / attempt / "manifest.json").read_text())
         self.assertEqual(manifest["attempt_id"], manifest["run_group_id"])
         self.assertEqual(manifest["engine"]["family"], "openai_compatible")
+        self.assertEqual(manifest["capabilities"]["private_endpoint"], "loopback")
         self.assertIsNone(manifest["engine"]["version"])
         self.assertIsNone(manifest["engine"]["binary_sha256"])
         self.assertIsNone(manifest["profile_id"])

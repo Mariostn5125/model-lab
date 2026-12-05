@@ -430,6 +430,34 @@
   `./check.sh` passed with 257 tests discovered, 215 passed and the 42 existing
   loopback-dependent tests skipped. Syntax compilation passed.
 
+- Private task runs now accept repeatable `--private-endpoint-network CIDR`
+  options. A literal LAN address requires a matching explicit RFC 1918 or
+  RFC 4193 subnet. Literal loopback remains the default. Each supplied CIDR must
+  be entirely within one of those private ranges or loopback. The manifest
+  records only the destination class, `loopback` or `private_network`.
+- Milestone 16 evaluation modules expose `run_coding` and `run_writing` with
+  versioned, aggregate-only result serialization and eight synthetic cases
+  each. Coding probes bubblewrap before generation and runs Python function
+  tests in an isolated network and PID namespace with read-only runtime mounts,
+  a bounded tmpfs work directory, and CPU, address space, process, file-size,
+  and wall-time limits. Submitted source is passed through stdin. The parent
+  compares bounded JSON returns with expected values. Results retain pass,
+  fail, and timeout totals. Unavailable isolation returns `isolation_unavailable`.
+- Writing generates the candidate and baseline once per case and judges the
+  same pair in both orders. The seeded schedule balances the first presentation.
+  The fixed rubric, JSON prompt template and sampling settings are versioned.
+  The baseline and judge default to the configured model. Optional SHA-256 pins
+  record artifact identity when available. Matching candidate and judge aliases
+  are labeled `self_judged`. Counts and rates cover wins, ties and losses, plus
+  abstentions and invalid verdicts. Order bias compares the candidate's win rates
+  in each position over pairs with two scorable verdicts. A cancelled half-pair
+  is excluded from the aggregate.
+- `./check.sh` passed with 269 tests run and 43 skips: the 42 existing
+  loopback-dependent tests and the live bubblewrap test class. Syntax
+  compilation passed.
+- Made all synthetic endpoint addresses explicit and annotated the required
+  private range and address fixtures for the privacy gate.
+
 ## Next
 
 - Implement published-size validation (milestone 7). Milestones 2–6, 8 and 9
@@ -441,9 +469,9 @@
   endpoint cases to finish milestones 10, 11, 12, 14 and 15 acceptance. No external server or network
   access is needed; the integration server binds only to loopback with synthetic
   data, as explicitly requested for this milestone.
-- Implement coding/writing suites, cached scouting and report rendering in
-  milestones 16–18. Reports can use the runner's attempt selector and escaping
-  helpers. Speed uses synthetic prompts.
+- Connect the coding and writing Python entry points to the shared run CLI
+  and artifact journal in a separate integration change. Implement cached
+  scouting and report rendering in milestones 17 and 18.
 - Add reviewed published-size golden records before claiming validated fit math.
 
 ## Blocked
@@ -451,5 +479,8 @@
 Milestones 10, 11, 12, 14 and 15 HTTP integration verification is blocked by this environment's
 socket restriction; the tests report explicit skips rather than claiming HTTP
 coverage from in-memory tests. Later work needs reviewed public size references
-and hardware calibration; coding evaluation requires an isolation backend.
+and hardware calibration. Bubblewrap is installed here, but the environment
+denies the socket needed to initialize its isolated network namespace. The live
+executor tests are skipped until that namespace is usable. The fail-closed
+probe and aggregate coding paths are covered offline.
 No new dependencies were added or installed; no downloads were performed.

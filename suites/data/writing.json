@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "suite": "writing",
+  "cases": [
+    {
+      "id": "pool-maintenance",
+      "prompt": "Write a two-sentence notice for residents of fictional Reed Court. The pool will close on Tuesday from 9 a.m. until noon for maintenance. The rest of the courtyard remains open. Use a courteous, matter-of-fact tone."
+    },
+    {
+      "id": "library-workshop",
+      "prompt": "Write an invitation of no more than 60 words to a fictional library workshop on repairing books. State that beginners are welcome, materials are provided, and participants should bring one book with a loose page."
+    },
+    {
+      "id": "recipe-introduction",
+      "prompt": "Write a brief introduction to a recipe for a cold cucumber and mint soup. Address someone cooking on a hot day. Explain what makes the soup refreshing without making any health claims."
+    },
+    {
+      "id": "science-exhibit",
+      "prompt": "Write a museum exhibit label of 45 to 65 words for children explaining why a shadow changes length over the day. Include a simple observation they can try outdoors without looking at the sun."
+    },
+    {
+      "id": "bus-stop-change",
+      "prompt": "Draft a plain-language alert for a fictional bus route. On Saturday only, inbound buses will stop at Birch Square instead of Meadow Gate. Outbound service and scheduled times are unchanged. Put the action riders need to take first."
+    },
+    {
+      "id": "museum-vignette",
+      "prompt": "Write a scene in exactly three sentences about a fictional museum attendant who hears a toy train move after closing. Let the sound and one visual detail carry the suspense. Leave the cause unresolved."
+    },
+    {
+      "id": "delivery-update",
+      "prompt": "Write a concise message to a customer whose fictional stationery order is two days late. State that it will arrive on Thursday and that there is no need to reorder. Acknowledge the inconvenience without inventing a reason for the delay."
+    },
+    {
+      "id": "garden-instructions",
+      "prompt": "Write three numbered steps for volunteers preparing empty pots at a fictional community garden. Use only these materials: clean pots, labels, a pencil, and potting soil. Each step should give one clear action."
+    }
+  ]
+}
