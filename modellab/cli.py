@@ -9,6 +9,8 @@ import json
 from modellab.benchmark import DEFAULT_CONTEXTS, SpeedConfig, SpeedEndpoint, prompt_cache_policy, run_speed
 from modellab.engines import Support
 from modellab.engines import LlamaCppAdapter, IkLlamaCppAdapter, ServerSettings, ServerError
+from modellab.engines import StrataAdapter, OneCatVLLMAdapter, VLLMSettings
+from modellab.engines.strata import load_fork_config
 from modellab.runner import _atomic_json
 from modellab.engines.openai import DEFAULT_CAPABILITIES
 from modellab.engines.openai import OpenAIAdapter
@@ -220,8 +222,8 @@ def _suite(args: argparse.Namespace) -> int:
 
 
 def _managed_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--engine", choices=("openai", "llamacpp", "ik_llamacpp"), default="openai",
-                        help="Managed engines interpret --model as a local GGUF path; openai uses a runtime model alias.")
+    parser.add_argument("--engine", choices=("openai", "llamacpp", "ik_llamacpp", "strata", "onecat_vllm"), default="openai",
+                        help="Managed engines require a local model path; openai uses a runtime model alias.")
     parser.add_argument("--binary", type=Path, help="Explicit local executable server binary.")
     parser.add_argument("--server-context", type=_bytes, help="Server context allocation; speed defaults to largest supported cell plus output.")
     parser.add_argument("--n-gpu-layers", type=int)
@@ -233,9 +235,22 @@ def _managed_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--speculative-tokens", type=_bytes, default=4)
     parser.add_argument("--ready-timeout", type=float, default=120)
     parser.add_argument("--probe-timeout", type=float, default=5)
+    parser.add_argument("--fork-config", type=Path, help="Required pinned fork TOML for strata/onecat_vllm.")
+    parser.add_argument("--profile", type=Path, help="Optional hardware profile for V100 fork preflight.")
+    parser.add_argument("--nvidia-smi", type=Path, help="Explicit GPU probe executable; defaults to nvidia-smi on PATH.")
+    parser.add_argument("--gpu-memory-utilization", type=float, help="1Cat-vLLM serve option; requires advertised support.")
+    parser.add_argument("--tensor-parallel-size", type=int, help="1Cat-vLLM serve option; requires advertised support.")
+    parser.add_argument("--kv-cache-dtype", help="1Cat-vLLM dtype spelling, validated against serve help.")
+    parser.add_argument("--tool-call-parser", help="1Cat-vLLM parser spelling, validated against serve help.")
 
 
 def _managed_adapter(args: argparse.Namespace, config: SpeedConfig | None = None):
+    fork = args.engine in ("strata", "onecat_vllm")
+    if not fork and any(value is not None for value in (args.fork_config, args.profile, args.nvidia_smi)):
+        raise ValueError("fork options require a V100 fork engine")
+    if args.engine != "onecat_vllm" and any(value is not None for value in (
+            args.gpu_memory_utilization, args.tensor_parallel_size, args.kv_cache_dtype, args.tool_call_parser)):
+        raise ValueError("serve options require onecat_vllm")
     if args.engine == "openai":
         if (any(value is not None for value in (args.binary, args.server_context, args.n_gpu_layers, args.tensor_split,
                                                args.kv_type, args.kv_value_type, args.flash_attn))
@@ -254,9 +269,20 @@ def _managed_adapter(args: argparse.Namespace, config: SpeedConfig | None = None
                               expert_offload=args.expert_offload, key_cache_type=args.kv_type,
                               value_cache_type=args.kv_value_type, flash_attention=args.flash_attn,
                               speculative_tokens=args.speculative_tokens, seed=config.seed if config else 0)
-    cls = LlamaCppAdapter if args.engine == "llamacpp" else IkLlamaCppAdapter
+    extras = {}
+    if fork:
+        if args.fork_config is None:
+            raise ValueError("V100 forks require pinned fork configuration")
+        extras = {"fork_config": load_fork_config(args.fork_config), "nvidia_smi": args.nvidia_smi or "nvidia-smi",
+                  "profile": load_profile(args.profile) if args.profile is not None else None}
+    if args.engine == "onecat_vllm":
+        extras["serve_settings"] = VLLMSettings(args.gpu_memory_utilization, args.tensor_parallel_size,
+                                               args.kv_cache_dtype, args.tool_call_parser)
+    cls = {"llamacpp": LlamaCppAdapter, "ik_llamacpp": IkLlamaCppAdapter,
+           "strata": StrataAdapter, "onecat_vllm": OneCatVLLMAdapter}[args.engine]
     return cls(args.binary, Path(args.model), settings=settings, ready_timeout=args.ready_timeout,
-               probe_timeout=args.probe_timeout, request_timeout=args.timeout, stream_usage=getattr(args, "stream_usage", False))
+               probe_timeout=args.probe_timeout, request_timeout=args.timeout,
+               stream_usage=getattr(args, "stream_usage", False), **extras)
 
 
 def _record_engine(directory: Path, adapter: LlamaCppAdapter) -> None:
@@ -264,6 +290,9 @@ def _record_engine(directory: Path, adapter: LlamaCppAdapter) -> None:
     manifest = json.loads(path.read_text(encoding="utf-8"))
     manifest["engine"] = adapter.provenance()
     _atomic_json(path, manifest)
+    if "v100_preflight" in manifest["engine"]:
+        check = manifest["engine"]["v100_preflight"]
+        print(f"V100 preflight: {check['status']}; reasons={','.join(check['reasons']) or 'none'}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -316,7 +316,57 @@
   identity, dynamic libraries and real hardware calibration remain unverified.
   No shared base/domain/runner changes were needed; Python API callers can obtain
   the same allowlisted engine data with `adapter.provenance()`.
-- Verified `./check.sh`: 231 tests discovered, 190 passed and 41 explicitly
+- Milestone 12 implementation: added `StrataAdapter` and `OneCatVLLMAdapter`,
+  selectable through `--engine strata|onecat_vllm` for speed, tools and reasoning.
+  Both require a supplied local `--binary`, local `--model`, and `--fork-config`
+  TOML file. Strata reuses the llama-server lifecycle with its own advertised
+  option map. The 1Cat launcher probes root help and `serve --help` independently;
+  argument arrays use only advertised model/context/host/port/alias options.
+  `--gpu-memory-utilization`, `--tensor-parallel-size`, `--kv-cache-dtype` and
+  `--tool-call-parser` require matching serve flags; dtype/parser values must
+  also appear in their help. Tool calls require automatic tool choice support.
+  Requested llama-only options fail explicitly for the serve launcher.
+- Fork configuration is strict TOML with `schema_version = 1` and a neutral
+  pinned identifier such as `fork_id = "synthetic-fork@abcdef12"`. Optional
+  `expected_binary_sha256` pins the executable bytes. The recognized version
+  output labels are `fork_id:`, `build_architectures:` (for example `sm_70`),
+  and `build_cuda_target:` (`12.9`); conflicting values reject the build. When
+  a build does not report these labels, a matching digest pin can bind explicit
+  configuration fields `build_architectures = ["sm_70"]` and
+  `build_cuda_target = "12.9"`. Unpinned assertions cannot supply missing build
+  evidence. Unknown evidence stays unverified and prevents launch; mismatched
+  fork IDs, digests, architectures or targets reject preflight. This verifies
+  reported or digest-bound declarations, not the contents of compiled kernels.
+- Added bounded `gpu_probe.py`: configurable `--nvidia-smi` queries logical
+  ordinals, product names, compute capability, memory MiB and driver version,
+  plus the CUDA compatibility ceiling from `--version`. Memory is normalized
+  to integer bytes. Numeric `CUDA_VISIBLE_DEVICES` masks are respected; unknown
+  UUID/MIG masks stay unverified. The V100 gate requires a visible `sm_70` GPU,
+  declared build support for `sm_70` with target `12.9`, and driver CUDA support
+  at least `12.9`. Optional `--profile` must declare matching V100 constraints.
+  Missing, failing, malformed or timed-out probes produce unverified preflight,
+  never a pass. Driver capability is not an installed CUDA runtime measurement;
+  device placement and actual kernel execution still require calibration.
+- 1Cat MTP on/off is supported only when help advertises the speculative JSON
+  fields `method`, `mtp`, `num_speculative_tokens` and `null` for disabling it;
+  otherwise both requests are unsupported. No llama.cpp cache types, cache flag
+  or tokenizer protocol are substituted. Its speed input length remains
+  unverified without a tokenizer rule, and caching is labeled distinct-prompts.
+  Local model paths and offline Hub/Transformers environment settings avoid
+  implicit model downloads; these settings are not a network sandbox.
+- Both adapters retain bounded `/health` readiness and terminate/reap owned
+  processes on failure, completion and cancellation. Manifests include family,
+  binary SHA-256, pinned fork ID, parsed version/build declarations, a version
+  output digest, declared capabilities and structured V100 verification reasons.
+  Raw build output, product names, probe/model paths and command arrays remain
+  excluded. CLI output also shows the V100 verification status and reasons.
+  Sixteen new synthetic tests cover both fork contracts, GPU/profile checks,
+  identity failures, unsupported flags, missing probes, timeouts, binary changes,
+  nonzero exits, cleanup and all three CLI suites with real fake child processes
+  and in-memory HTTP transport. One additional HTTP test is explicitly skipped
+  here; no real fork binary or GPU was used. No domain or shared lifecycle changes
+  were needed; no scratch captures or new dependencies were retained.
+- Verified `./check.sh`: 247 tests discovered, 205 passed and 42 explicitly
   skipped because this execution environment prohibits loopback socket creation
   (`PermissionError`). Syntax compilation passes. New speed tests cover all six
   context/MTP cells with fake adapters/tokenizers, a fake clock, output reserve,
@@ -338,7 +388,7 @@
   They cover streaming/non-streaming, phase timings present/absent, missing/zero
   usage, fragmented tools, timeouts, HTTP 500, malformed JSON, unsupported
   controls, bounds and synthetic privacy canaries. Actual HTTP integration is
-  **not verified here**; milestones 10, 11, 14 and 15 acceptance remain pending that check.
+  **not verified here**; milestones 10, 11, 12, 14 and 15 acceptance remain pending that check.
   The existing 104 tests pass, including hand-computed mixed-type
   weights (K-quants and BF16), shared/unshared ties, split GGUF inventories,
   Qwen3-MoE geometry, exact KV cache types/mixed types, GQA/MQA, window reclamation,
@@ -359,11 +409,11 @@
   review. Add explicit rules and synthetic fixtures
   before supporting more architectures, storage types or MTP layouts.
 - Run `./check.sh` where loopback sockets are permitted and require no skipped
-  endpoint cases to finish milestones 10, 11, 14 and 15 acceptance. No external server or network
+  endpoint cases to finish milestones 10, 11, 12, 14 and 15 acceptance. No external server or network
   access is needed; the integration server binds only to loopback with synthetic
   data, as explicitly requested for this milestone.
-- Implement the V100 fork adapters, the full reproducible/private-data runner,
-  coding/writing suites, cached scouting and reports following milestones 12–13
+- Implement the full reproducible/private-data runner,
+  coding/writing suites, cached scouting and reports following milestone 13
   and 16–18. `fit`, synthetic `run speed`, `run tools` and `run reasoning` are
   available; scout/report still fail explicitly. Speed remains synthetic-only;
   tool/reasoning cases can be supplied at runtime with aggregate-only output.
@@ -371,7 +421,7 @@
 
 ## Blocked
 
-Milestones 10, 11, 14 and 15 HTTP integration verification is blocked by this environment's
+Milestones 10, 11, 12, 14 and 15 HTTP integration verification is blocked by this environment's
 socket restriction; the tests report explicit skips rather than claiming HTTP
 coverage from in-memory tests. Later work needs reviewed public size references
 and hardware calibration; coding evaluation requires an isolation backend.
