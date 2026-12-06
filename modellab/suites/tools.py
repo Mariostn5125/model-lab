@@ -3,6 +3,7 @@
 from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
+from itertools import zip_longest
 
 from modellab.domain import Metric
 from modellab.engines import ErrorCode, GenerationRequest, GenerationResponse, Message, ToolCall, ToolDefinition
@@ -205,3 +206,19 @@ def category_metrics(cases: tuple[ToolCase, ...], observations: list[Evaluation 
         metrics.update({f"tools_{category}_{name}": Metric(unit=unit, value=values[name], uncertainty=None)
                         for name, unit in TOOL_CATEGORY_MEASURES.items()})
     return metrics
+
+
+def select_cases(cases: tuple[ToolCase, ...], size: str) -> tuple[ToolCase, ...]:
+    """Select stable, category-stratified public cases without a random seed."""
+    if size not in ("small", "medium", "big"):
+        raise CaseError("invalid tool test set size")
+    if size == "big":
+        return cases
+    target = min(len(cases), 5 if size == "small" else 20)
+    groups: dict[str, list[ToolCase]] = {}
+    for case in sorted(cases, key=lambda case: (case.category or "", case.id)):
+        groups.setdefault(case.category or "", []).append(case)
+    strata = list(groups.values())
+    if len(strata) > target:
+        return tuple(strata[index * len(strata) // target][0] for index in range(target))
+    return tuple(case for layer in zip_longest(*strata) for case in layer if case is not None)[:target]

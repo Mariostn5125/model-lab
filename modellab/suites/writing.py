@@ -9,6 +9,7 @@ from typing import Literal
 from modellab import privacy
 from modellab.domain import ResultStatus
 from modellab.engines import EngineAdapter, GenerationRequest, GenerationResponse, Message
+from modellab.sampling import Sampling
 from modellab.suites.schema import CaseError, cases_document, fields, read_json, text
 
 SUITE_VERSION = "writing-v1"
@@ -93,8 +94,9 @@ def parse_verdict(response: str) -> Verdict | None:
 
 
 def _generate(adapter: EngineAdapter, model: str, messages: tuple[Message, ...],
-              output_tokens: int) -> GenerationResponse | None:
-    request = GenerationRequest(model=model, messages=messages, temperature=TEMPERATURE, max_tokens=output_tokens)
+              output_tokens: int, sampling: Sampling | None = None) -> GenerationResponse | None:
+    request = GenerationRequest(model=model, messages=messages, temperature=TEMPERATURE, max_tokens=output_tokens,
+                                sampling=sampling)
     try:
         response = adapter.generate(request) if adapter.preflight(request).ok else None
     except Exception:
@@ -118,7 +120,8 @@ def _judge(judge: EngineAdapter, alias: str, prompt: str, first: str, second: st
 def run_writing(adapter: EngineAdapter, model: str, *, baseline_adapter: EngineAdapter | None = None,
                 baseline_model: str | None = None, baseline_sha256: str | None = None,
                 judge_adapter: EngineAdapter | None = None, judge_model: str | None = None, judge_sha256: str | None = None,
-                seed: int = 0, output_tokens: int = 512, cases: tuple[WritingCase, ...] | None = None) -> WritingResult:
+                seed: int = 0, output_tokens: int = 512, cases: tuple[WritingCase, ...] | None = None,
+                sampling: Sampling | None = None) -> WritingResult:
     """Judge each generated pair twice with opposite anonymous assignments."""
     if (type(seed) is not int or not 0 <= seed <= 2**32 - 1
             or type(output_tokens) is not int or not 1 <= output_tokens <= 65536
@@ -151,7 +154,7 @@ def run_writing(adapter: EngineAdapter, model: str, *, baseline_adapter: EngineA
     try:
         for case, candidate_first in zip(cases, orders, strict=True):
             task = (Message("user", case.prompt),)
-            candidate = _response_text(_generate(adapter, model, task, output_tokens))
+            candidate = _response_text(_generate(adapter, model, task, output_tokens, sampling))
             reference = _response_text(_generate(baseline, baseline_alias, task, output_tokens))
             if candidate is None or reference is None:
                 generation_failures += 1

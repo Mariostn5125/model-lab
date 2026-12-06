@@ -8,6 +8,7 @@ from typing import Literal
 from modellab import privacy
 from modellab.domain import ResultStatus
 from modellab.engines import EngineAdapter, GenerationRequest, Message
+from modellab.sampling import Sampling
 from modellab.sandbox import Bubblewrap, ExecutionStatus
 from modellab.suites.schema import CaseError, cases_document, equal, fields, json_value, read_json, text
 
@@ -65,7 +66,7 @@ def load_cases(document: object) -> tuple[CodingCase, ...]:
 
 
 def run_coding(adapter: EngineAdapter, model: str, *, cases: tuple[CodingCase, ...] | None = None,
-               output_tokens: int = 1024) -> CodingResult:
+               output_tokens: int = 1024, sampling: Sampling | None = None) -> CodingResult:
     """Evaluate prepared synthetic cases or the built-in suite."""
     if type(output_tokens) is not int or not 1 <= output_tokens <= 65536:
         raise CaseError("invalid coding output token cap")
@@ -83,7 +84,7 @@ def run_coding(adapter: EngineAdapter, model: str, *, cases: tuple[CodingCase, .
             return CodingResult(ResultStatus.UNSUPPORTED, "isolation_unavailable", None, None, None)
         for case in cases:
             request = GenerationRequest(model=model, messages=(Message("system", PROMPT), Message("user", case.prompt)),
-                                        temperature=0, max_tokens=output_tokens)
+                                        temperature=0, max_tokens=output_tokens, sampling=sampling)
             try:
                 response = adapter.generate(request) if adapter.preflight(request).ok else None
             except Exception:

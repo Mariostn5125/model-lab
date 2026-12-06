@@ -21,7 +21,7 @@ from modellab.suites import writing
 
 Scalar = str | int | float | bool | None
 Number = int | float
-_SUITES = ("speed", "tools", "reasoning", "coding", "writing")
+_SUITES = ("speed", "tools", "reasoning", "coding", "writing", "rp")
 _SUITE_VERSIONS = (*(name + "-v1" for name in _SUITES), "tools-v2")
 _SYNTHETIC_SOURCES = ("synthetic_builtin", "synthetic_file", "synthetic_generated")
 _MANIFEST_NAMES = ("manifest.json", "results.json")
@@ -44,16 +44,18 @@ _SUITE_UNITS = {
 }
 _SUITE_UNITS["tools"] = {**_SUITE_UNITS["reasoning"],
                         **{name + "_passed": "count" for name in privacy.TOOL_COMPONENTS}}
+_SUITE_UNITS["rp"] = privacy.RP_METRICS
 _RATE_NAMES = ("prefill_tokens_per_second", "decode_tokens_per_second", "end_to_end_output_tokens_per_second")
 _SPEED_CSV_FIELDS = tuple(field for rate in _RATE_NAMES for field in (rate, rate + "_spread", rate + "_samples"))
-_SUITE_CSV_FIELDS = tuple(dict.fromkeys(name for units in _SUITE_UNITS.values() for name in units))
+_SUITE_CSV_FIELDS = tuple(dict.fromkeys(name for suite, units in _SUITE_UNITS.items() if suite != "rp" for name in units))
+_RP_CSV_FIELDS = tuple(name for name in privacy.RP_METRICS if name not in _SUITE_CSV_FIELDS)
 CSV_FIELDS = (
     "run_group_id", "attempt_id", "suite", "run_status", "group", "status", "reason", "profile_id", *_DIGEST_FIELDS,
     *_BUILD_FIELDS, "input_tokens_requested", "context_tokens", "output_tokens", "concurrency", "mtp_mode",
     "prompt_cache", "key_cache_type", "value_cache_type", "kv_cache_dtype", "judge_mode", "judge_sha256",
     "baseline_sha256", "sample_count", "measured_attempts", "warmup_failure_count", *_SPEED_CSV_FIELDS,
     "end_to_end_ns", "time_to_first_output_ns", "stream_duration_ns", *_SUITE_CSV_FIELDS, *privacy.TOOL_CATEGORY_UNITS,
-    "calibration_input_tokens", "prefill_tokens", "min_rejected_processed_tokens",
+    "calibration_input_tokens", "prefill_tokens", "min_rejected_processed_tokens", *_RP_CSV_FIELDS,
 )
 _LIFECYCLE_CODES = tuple(set(privacy.RUN_CODES) | {"isolation_unavailable"})
 _REPRODUCIBILITY_CODES = (
@@ -231,7 +233,7 @@ def _configuration(manifest: dict[str, object]) -> dict[str, Scalar]:
         "judge_mode": privacy.choice(settings.get("judge_mode"), _JUDGE_MODES),
         "judge_sha256": privacy.digest(settings.get("judge_sha256")),
         "baseline_sha256": privacy.digest(settings.get("baseline_sha256")),
-        "rubric": privacy.choice(settings.get("rubric"), (writing.RUBRIC_VERSION,)),
+        "rubric": privacy.choice(settings.get("rubric"), (writing.RUBRIC_VERSION, privacy.RP_RUBRIC_VERSION)),
         "judge_template": privacy.choice(settings.get("judge_template"), (writing.TEMPLATE_VERSION,)),
         "judge_adapter": privacy.choice(settings.get("judge_adapter"), ("candidate_endpoint", "separate_endpoint")),
         "baseline_adapter": privacy.choice(settings.get("baseline_adapter"), ("candidate_endpoint", "separate_endpoint")),
@@ -320,6 +322,8 @@ def _metrics(value: object, units: dict[str, str], hidden: bool) -> dict[str, Me
         converter = _integer if unit in ("ns", "count", "bytes") else privacy.number
         main = None if hidden else converter(metric.get("value"))
         if main is not None and (main < 0 and name != "order_bias" or unit == "fraction" and abs(main) > 1):
+            main = None
+        if main is not None and unit == "score" and not 1 <= main <= 5:
             main = None
         spread = converter(metric.get("uncertainty")) if main is not None else None
         metrics[name] = Measurement(main, spread if spread is not None and spread >= 0 else None, unit)
@@ -430,7 +434,8 @@ def _load_attempt(directory: Path) -> Attempt | None:
     if configuration["seeded_execution"] is not None:
         limitations.append("Server and hardware determinism are unverified.")
     if configuration["judge_mode"] == "self_judged" or any(cell.judge_mode == "self_judged" for cell in cells):
-        limitations.append("The candidate model judged its own writing.")
+        limitations.append("The candidate model judged its own roleplay." if suite == "rp"
+                           else "The candidate model judged its own writing.")
     return Attempt(attempt, lineage, _attempt_id(manifest.get("retry_of")), suite, suite_version, status,
                    _integer(manifest.get("ended_at_ns")), privacy.choice(manifest.get("reason_code"), _LIFECYCLE_CODES),
                    configuration, _budgets(manifest.get("hardware_budgets")),

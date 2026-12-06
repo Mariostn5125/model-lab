@@ -24,7 +24,7 @@ DEFAULT_MIN_COUNT = 5
 ATTEMPT_ID = re.compile(r"run-[0-9a-f]{32}")
 CACHE_POLICIES = ("disabled", "distinct_prompts", "uncontrolled")
 MODES = ("off", "on", "uncontrolled")
-SUITES = ("speed", "reasoning", "tools")
+SUITES = ("speed", "reasoning", "tools", "rp")
 SUITE_COUNTS = ("case_count", "evaluated_count", "passed_count", "wrong_count", "invalid_outputs",
                 "failure_count", "unsupported_count", "unattempted_count")
 TOOL_COMPONENTS = ("function_choice", "required_calls", "arguments_valid", "arguments_match")
@@ -37,6 +37,15 @@ TOOL_CATEGORY_UNITS = {
     for category in TOOL_CATEGORIES
     for metric, unit in TOOL_CATEGORY_MEASURES.items()
 }
+RP_CHECKS = ("non_empty", "length", "spoken_lines", "addressed_character_answers", "world_action_narration",
+             "no_speaking_for_persona", "no_invented_surname", "character_limit", "repetition", "ooc_shorter",
+             "required_facts")
+RP_JUDGE_CRITERIA = ("in_character", "scenario_adherence", "continuity", "prose_quality")
+RP_RUBRIC_VERSION = "rp-rubric-v1"
+RP_JUDGE_MAX_TOKENS = 384
+RP_METRICS = {**dict.fromkeys(SUITE_COUNTS, "count"), "pass_rate": "fraction",
+              **{name + "_pass_rate": "fraction" for name in RP_CHECKS}, "judge_error": "count",
+              "judge_scored_count": "count", **{name + "_score": "score" for name in RP_JUDGE_CRITERIA}}
 RUN_CODES = {"interrupted", "runner_error", "incomplete_suite", "incomplete_matrix"}
 SPEED_ERRORS = {code.value for code in ErrorCode} | {
     "observed_input_exceeds_context_reserve", "input_length_mismatch", "output_length_mismatch", PREFIX_CACHE_REUSE,
@@ -44,7 +53,7 @@ SPEED_ERRORS = {code.value for code in ErrorCode} | {
 RESULT_CODES = RUN_CODES | SPEED_ERRORS | {
     "group_suppressed", "context_limit_exceeded_with_output_reserve", "preflight_error",
     "measurement_in_progress", "measurement_failures", "warmup_failures", "input_length_unreached",
-    "context_exceeds_limit_with_template",
+    "context_exceeds_limit_with_template", "judge_error",
 }
 
 
@@ -232,7 +241,6 @@ _OPTION_VALUES = {
     "output_length_verification": ("not_checked", "verified_usage", "unverified_usage_missing"),
     "prompt_cache": CACHE_POLICIES,
     "generation_seed": ("requested_server_compliance_unverified", "adapter_uncontrolled"),
-    "temperature": ("0",),
     "generator": GENERATOR_VERSIONS,
     "context_limit_source": ("caller_asserted",),
     "cache_types": ("uncontrolled_schema_placeholders",),
@@ -240,7 +248,8 @@ _OPTION_VALUES = {
     "spread": ("max_minus_min",),
     "median_integer_rounding": ("half_up",),
     "context_tokens": ("unmeasured_schema_placeholder",),
-    "suite": ("tools-v1", "tools-v2", "reasoning-v1"),
+    "suite": ("tools-v1", "tools-v2", "reasoning-v1", "rp-v1"),
+    "judge_mode": ("self_judged", "separate_judge"),
 }
 
 
@@ -249,6 +258,9 @@ def _result_options(options: dict[str, str]) -> dict[str, str]:
     for key in _SPEED_NUMBERS:
         if (value := pattern(options.get(key), r"[0-9]{1,10}")) is not None:
             public[key] = value
+    temperature = pattern(options.get("temperature"), r"[0-9](?:\.[0-9]{1,24})?(?:e[+-][0-9]{1,3})?")
+    if temperature is not None and 0 <= float(temperature) <= 2:
+        public["temperature"] = temperature
     timeout = options.get("socket_timeout_seconds")
     if timeout == "adapter_defined" or pattern(timeout, r"[0-9]{1,6}(?:\.[0-9]+)?(?:e[+-][0-9]+)?"):
         public["socket_timeout_seconds"] = timeout
@@ -298,6 +310,8 @@ def public_result(result: Result, run_id: str, suite: str) -> Result:
             units.update({name + "_passed": "count" for name in TOOL_COMPONENTS})
             if options.get("suite") == "tools-v2":
                 units.update(TOOL_CATEGORY_UNITS)
+        if suite == "rp":
+            units = RP_METRICS
         identifier, group = run_id + "-aggregate", suite + "-aggregate"
     reason = _result_reason(result.reason_code)
     if result.status in (ResultStatus.FAILED, ResultStatus.UNSUPPORTED) and reason is None:

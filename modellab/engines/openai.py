@@ -457,6 +457,8 @@ class OpenAIAdapter(EngineAdapter):
                               "parameters": tool.parameters}} for tool in request.tools]
         if request.tool_choice is not None:
             body["tool_choice"] = request.tool_choice
+        if request.sampling is not None:
+            body.update(request.sampling.payload())
         try:
             for message in request.messages:
                 entry: dict[str, object] = {"role": message.role, "content": message.content}

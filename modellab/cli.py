@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 
 from modellab import privacy
+from modellab import library, library_cli
 from modellab.cache import MetadataCache, ScoutError
 from modellab.scout import DEFAULT_ENGINE_REPOS, GITHUB_BASE, HF_BASE, scout
 from modellab.benchmark import DEFAULT_CONTEXTS, DEFAULT_TEMPLATE_MARGIN, SpeedConfig, SpeedEndpoint, prompt_cache_policy, run_speed
@@ -22,7 +23,7 @@ from modellab.report import ReportError, write_reports
 from modellab.runner import ArtifactDigests, RunJournal, _atomic_json
 from modellab.engines.openai import DEFAULT_CAPABILITIES
 from modellab.engines.openai import OpenAIAdapter
-from modellab.suites import SuiteRun, coding, run_suite, writing
+from modellab.suites import SuiteRun, coding, rp, run_suite, tools, writing
 from modellab.suites.schema import read_json_document
 from modellab.config import load_profile
 from modellab.domain import CacheType, ExperimentSettings, HardwareProfile, Metric, Result, ResultStatus, ValidationError
@@ -135,13 +136,14 @@ def _golden(args: argparse.Namespace) -> None:
 def _fit_arguments(parser: argparse.ArgumentParser) -> None:
     parser.epilog = "Exit codes: 0 fits, 1 does not fit, 2 invalid input, 3 incomplete. Allowances are uncalibrated; omitted required amounts remain unknown."
     parser.add_argument("--profile", required=True, help="Hardware TOML profile.")
-    parser.add_argument("--gguf", "--shard", action="append", required=True,
+    library_cli.model_arguments(parser)
+    parser.add_argument("--gguf", "--shard", action="append",
                         help="GGUF file or prefix. Repeat for split models.")
     parser.add_argument("--file-bytes", action="append", type=_bytes,
                         help="Declared full size in bytes. When given, supply one per GGUF in the same order.")
-    parser.add_argument("--context", type=_bytes, required=True, help="Requested tokens per sequence.")
-    parser.add_argument("--concurrency", type=_bytes, default=1)
-    parser.add_argument("--kv-type", choices=("f16", "q8_0", "q4_0"), default="f16", help="Key type and default value type.")
+    parser.add_argument("--context", type=_bytes, help="Requested tokens per sequence.")
+    parser.add_argument("--concurrency", type=_bytes)
+    parser.add_argument("--kv-type", choices=("f16", "q8_0", "q4_0"), help="Key type and default value type.")
     parser.add_argument("--kv-value-type", choices=("f16", "q8_0", "q4_0"))
     parser.add_argument("--allocated-context", type=_bytes, help="Preallocated tokens per sequence before page rounding.")
     parser.add_argument("--page-size", type=_bytes, default=1, help="Token allocation block size.")
@@ -151,7 +153,7 @@ def _fit_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--layer-device", action="append", default=[], metavar="RANGE=DEVICE",
                         help="Inclusive N or N-M range mapped to GPU id or host; repeat and cover all layers.")
     parser.add_argument("--offload-experts", default="none", metavar="all|none|N-M", help="Offload routed expert weights only.")
-    parser.add_argument("--storage-shard", action="append", type=_bytes, default=[], metavar="N",
+    parser.add_argument("--storage-shard", action="append", type=_bytes, metavar="N",
                         help="Assume the engine mmaps this shard on storage. Repeat with 1-based positions in the --gguf list.")
     parser.add_argument("--storage-pattern", action="append", default=[], metavar="GLOB",
                         help="Assume matching tensor names stay mmap-backed on storage. Repeat for more patterns.")
@@ -164,7 +166,7 @@ def _fit_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--host-loading-bytes", type=_bytes, default=0, help="Additional peak host loading copies (default: 0).")
     parser.add_argument("--host-page-cache-bytes", type=_bytes, default=0,
                         help="Uncalibrated page-cache allowance charged to host RAM (default: 0).")
-    parser.add_argument("--mtp", choices=("on", "off"), default="off")
+    parser.add_argument("--mtp", choices=("on", "off"))
     parser.add_argument("--speculative-tokens", type=_bytes, help="Defaults to 1 with MTP on, 0 with MTP off.")
     parser.add_argument("--mtp-device", help="Device for MTP heads and buffers; defaults to --device.")
     parser.add_argument("--mtp-tensor", action="append", default=[], help="Inventory tensor belonging to MTP; repeat as needed.")
@@ -302,16 +304,18 @@ def _print_fit(report: FitReport) -> None:
 
 def _speed_arguments(parser: argparse.ArgumentParser) -> None:
     _managed_arguments(parser)
+    library_cli.model_arguments(parser)
+    library_cli.sampler_arguments(parser)
     parser.add_argument("--base-url", help="Runtime endpoint, e.g. http://example.com; otherwise MODELLAB_OPENAI_BASE_URL.")
     parser.add_argument("--api-key", help="Runtime key; otherwise MODELLAB_OPENAI_API_KEY. Never persisted.")
-    parser.add_argument("--model", required=True, help="Runtime alias for openai, local model path for managed engines; never persisted.")
+    parser.add_argument("--model", help="Runtime alias for openai, local model path for managed engines; never persisted.")
     parser.add_argument("--engine-style", choices=("openai", "llamacpp"), default="openai",
                         help="llamacpp explicitly disables prompt caching; all speed samples use distinct prompts.")
-    parser.add_argument("--model-context-limit", required=True, type=_bytes, help="Caller-asserted total input + output limit.")
+    parser.add_argument("--model-context-limit", type=_bytes, help="Caller-asserted total input + output limit.")
     parser.add_argument("--contexts", nargs="+", type=_bytes, default=list(DEFAULT_CONTEXTS),
                         help="Input-token targets. Choose the top target as the limit minus output tokens "
                              f"and a template margin (normally {DEFAULT_TEMPLATE_MARGIN} tokens).")
-    parser.add_argument("--output-tokens", type=_bytes, default=128)
+    parser.add_argument("--output-tokens", "--max-tokens", type=_bytes)
     parser.add_argument("--warmups", type=_bytes, default=1,
                         help="Warmup count. Without a tokenizer, calibration can require up to three warmups.")
     parser.add_argument("--repeats", type=_bytes, default=3)
@@ -328,7 +332,7 @@ def _speed_arguments(parser: argparse.ArgumentParser) -> None:
 def _speed(args: argparse.Namespace) -> int:
     config = SpeedConfig(model_context_limit=args.model_context_limit, contexts=tuple(args.contexts),
                          mtp_modes=tuple(args.mtp), output_tokens=args.output_tokens, warmups=args.warmups,
-                         repeats=args.repeats, seed=args.seed, stream=not args.non_streaming)
+                         repeats=args.repeats, seed=args.seed, stream=not args.non_streaming, sampling=args.sampling)
     capabilities = replace(DEFAULT_CAPABILITIES, usage_counts=Support.SUPPORTED if args.stream_usage else Support.UNKNOWN)
     artifacts = _artifacts(args)
     profile = load_profile(args.profile) if args.profile is not None else None
@@ -359,9 +363,11 @@ def _speed(args: argparse.Namespace) -> int:
 
 def _suite_arguments(parser: argparse.ArgumentParser, suite: str) -> None:
     _managed_arguments(parser)
+    library_cli.model_arguments(parser)
+    library_cli.sampler_arguments(parser)
     parser.add_argument("--base-url", help="Runtime endpoint. Private cases require a permitted literal IP URL or a managed engine.")
     parser.add_argument("--api-key", help="Runtime key. Synthetic runs can also use MODELLAB_OPENAI_API_KEY.")
-    parser.add_argument("--model", required=True, help="Runtime alias for openai, local model path for managed engines; never persisted.")
+    parser.add_argument("--model", help="Runtime alias for openai, local model path for managed engines; never persisted.")
     cases = parser.add_mutually_exclusive_group()
     cases.add_argument("--cases", type=Path, help="Synthetic JSON cases inside this workspace. Defaults to the built-in suite.")
     cases.add_argument("--private-cases", type=Path, help="Private JSON cases outside this workspace. Requires --scratch-dir.")
@@ -370,7 +376,7 @@ def _suite_arguments(parser: argparse.ArgumentParser, suite: str) -> None:
                         help="Allow a literal IP endpoint in this private or loopback CIDR. Repeat to add networks.")
     parser.add_argument("--min-count", type=_bytes, default=DEFAULT_MIN_COUNT,
                         help="Minimum evaluated cases for publishing a private aggregate (default: 5).")
-    parser.add_argument("--output-tokens", type=_bytes, default={"coding": 1024, "writing": 512}.get(suite, 256))
+    parser.add_argument("--output-tokens", "--max-tokens", type=_bytes)
     parser.add_argument("--timeout", type=float, default=30)
     parser.add_argument("--runs-dir", type=Path, help="Aggregate results directory inside this workspace.")
     if suite == "writing":
@@ -380,7 +386,15 @@ def _suite_arguments(parser: argparse.ArgumentParser, suite: str) -> None:
             parser.add_argument(f"--{role}-base-url", help=f"Explicit separate OpenAI-compatible {role} endpoint.")
             parser.add_argument(f"--{role}-api-key", help=f"Explicit runtime key for the separate {role} endpoint.")
             parser.add_argument(f"--{role}-sha256", help=f"Known SHA-256 of the {role} model artifact.")
-    parser.epilog = "Only suite aggregates are saved."
+    if suite == "rp":
+        parser.add_argument("--judge-model-id", help="Use a registered judge endpoint and model.")
+        parser.add_argument("--judge-model", help="Judge runtime model alias.")
+        parser.add_argument("--judge-base-url", help="Explicit OpenAI-compatible judge endpoint.")
+        parser.add_argument("--judge-api-key", help="Explicit judge endpoint credential.")
+        parser.add_argument("--private-transcripts", type=Path, help="Opt in to private transcripts outside the checkout.")
+        parser.add_argument("--size", choices=rp.SIZES, help="Select a cumulative RP case size. Defaults to big.")
+    parser.epilog = ("Public RP transcripts are stored separately from aggregates." if suite == "rp"
+                     else "Only suite aggregates are saved.")
 
 
 class _TaskJournal(RunJournal):
@@ -394,7 +408,7 @@ class _TaskJournal(RunJournal):
         # route. Install the evaluator's schema before retry matching or writes.
         super().__init__(adapter, "tools", runs_directory=args.runs_dir, retry_of=args.retry_of,
                          artifacts=artifacts, output_tokens=args.output_tokens, profile=profile, source=source,
-                         min_count=args.min_count if args.private_cases is not None else None)
+                         min_count=args.min_count if args.private_cases is not None else None, sampling=args.sampling)
         self._configure()
 
     def _configure(self) -> None:
@@ -512,7 +526,7 @@ def _extended_suite(args: argparse.Namespace, adapter: EngineAdapter, model: str
                 json.dump({"schema_version": 1, "attempt_id": journal.id, "dataset_sha256": dataset_sha256,
                            "cases_path": str(path)}, replay)
                 replay.flush()
-            summary = evaluator(adapter, model, cases=cases, output_tokens=args.output_tokens, **config)
+            summary = evaluator(adapter, model, cases=cases, output_tokens=args.output_tokens, sampling=args.sampling, **config)
             journal.checkpoint_summary(args, summary)
             return "incomplete_suite" if summary.reason_code == "isolation_unavailable" else summary.reason_code
 
@@ -521,7 +535,22 @@ def _extended_suite(args: argparse.Namespace, adapter: EngineAdapter, model: str
                         journal.v100_preflight)
 
 
-def _suite(args: argparse.Namespace) -> int:
+def _rp_suite(args: argparse.Namespace, adapter: EngineAdapter, model: str, *, artifacts: ArtifactDigests,
+              profile: HardwareProfile | None, test_size: str) -> SuiteRun:
+    endpoint = args.judge_base_url
+    if (args.judge_api_key is not None and endpoint is None) or (args.judge_model is not None and not args.judge_model.strip()):
+        raise ValueError("invalid RP judge settings")
+    with ExitStack() as stack:
+        judge = (stack.enter_context(OpenAIAdapter(endpoint, args.judge_api_key or "", timeout_seconds=args.timeout))
+                 if endpoint is not None else adapter if args.judge_model is not None else None)
+        return rp.run_rp(adapter, model, judge_adapter=judge, judge_model=args.judge_model,
+                         cases_path=args.cases, private_cases=args.private_cases, scratch_dir=args.scratch_dir,
+                         private_transcripts=args.private_transcripts, min_count=args.min_count, test_size=test_size,
+                         runs_directory=args.runs_dir, output_tokens=args.output_tokens, sampling=args.sampling,
+                         artifacts=artifacts, retry_of=args.retry_of, profile=profile)
+
+
+def _execute_suite(args: argparse.Namespace, *, test_size: str | None = None, public_transcripts: bool = False) -> SuiteRun:
     private = args.private_cases is not None
     if private != (args.scratch_dir is not None):
         raise ValueError("private cases and scratch directory must be supplied together")
@@ -530,6 +559,10 @@ def _suite(args: argparse.Namespace) -> int:
     policy = (private_endpoint_policy(args.base_url, args.private_endpoint_network, managed=args.engine != "openai")
               if private else nullcontext())
     with policy:
+        if private and args.suite == "rp":
+            if args.engine != "openai":
+                raise ValueError("private RP requires explicit candidate and judge endpoints")
+            privacy.local_endpoint(args.judge_base_url)
         artifacts = _artifacts(args)
         profile = load_profile(args.profile) if args.profile is not None else None
         managed = _managed_adapter(args, profile=profile)
@@ -538,13 +571,21 @@ def _suite(args: argparse.Namespace) -> int:
             model = managed.model_id if managed is not None else args.model
             if args.suite in ("coding", "writing"):
                 run = _extended_suite(args, adapter, model, artifacts=artifacts, profile=profile)
+            elif args.suite == "rp":
+                run = _rp_suite(args, adapter, model, artifacts=artifacts, profile=profile, test_size=test_size or "big")
             else:
                 run = run_suite(adapter, model, args.suite, cases_path=args.cases, private_cases=args.private_cases,
                                 scratch_dir=args.scratch_dir, private_base_url=args.base_url, min_count=args.min_count,
                                 runs_directory=args.runs_dir, output_tokens=args.output_tokens, artifacts=artifacts,
-                                retry_of=args.retry_of, profile=profile)
+                                retry_of=args.retry_of, profile=profile, sampling=args.sampling,
+                                test_size=test_size, public_transcripts=public_transcripts)
+    return run
+
+
+def _suite(args: argparse.Namespace) -> int:
+    run = _execute_suite(args, test_size=getattr(args, "size", None))
     _print_v100_preflight(run.v100_preflight)
-    if args.suite in ("coding", "writing") and run.result is not None:
+    if args.suite in ("coding", "writing", "rp") and run.result is not None:
         result = run.result
         details = [result.settings.engine_options.get("judge_mode"), result.reason_code]
         if result.metrics and result.status != ResultStatus.UNSUPPORTED:
@@ -564,7 +605,7 @@ def _managed_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model-sha256", help="Known SHA-256 of the model artifact or artifact set.")
     parser.add_argument("--quantization-sha256", help="Known SHA-256 of the quantization artifact.")
     parser.add_argument("--tokenizer-sha256", help="Known SHA-256 of the tokenizer artifact.")
-    parser.add_argument("--engine", choices=("openai", "llamacpp", "ik_llamacpp", "strata", "onecat_vllm"), default="openai",
+    parser.add_argument("--engine", choices=library.ENGINES,
                         help="Managed engines require a local model path; openai uses a runtime model alias.")
     parser.add_argument("--binary", type=Path, help="Explicit local executable server binary.")
     parser.add_argument("--server-context", type=_bytes, help="Server context allocation; speed defaults to largest supported cell plus output.")
@@ -637,11 +678,69 @@ def _print_v100_preflight(check: dict[str, object] | None) -> None:
         print(f"V100 preflight: {check['status']}; reasons={','.join(check['reasons']) or 'none'}")
 
 
+def _tests_arguments(parser: argparse.ArgumentParser) -> None:
+    library_cli.library_argument(parser)
+    actions = parser.add_subparsers(dest="action", required=True)
+    for action in ("list", "show", "add", "remove", "run"):
+        command = actions.add_parser(action)
+        if action == "run":
+            _suite_arguments(command, "rp")
+        else:
+            library_cli.library_argument(command)
+            command.add_argument("--model-id", required=True)
+        if action != "list":
+            command.add_argument("--set", dest="test_set", choices=library.SETS, required=True)
+        if action == "add":
+            command.add_argument("--private-cases", type=Path)
+
+
+def _tests(args: argparse.Namespace) -> int:
+    store = library.Library(getattr(args, "library", None))
+    if args.action == "list":
+        print(json.dumps({"available": library.SETS, "selected": store.selections(args.model_id)}, sort_keys=True, indent=2))
+        return 0
+    if args.action in ("add", "remove"):
+        store.change_selection(args.model_id, args.test_set, getattr(args, "private_cases", None),
+                               remove=args.action == "remove")
+        return 0
+    private_path = store.selections(args.model_id).get(args.test_set)
+    suite, size = args.test_set.split(":")
+    if args.action == "show":
+        information = {"set": args.test_set, "private_cases": private_path}
+        if private_path is None:
+            module = tools if suite == "tools" else rp
+            path = privacy.case_path(privacy.WORKSPACE / "suites" / "data" / f"{suite}.json", private=False)
+            cases = module.select_cases(module.load_cases(read_json_document(path)[0]), size)
+            information["cases"] = [case.id for case in cases]
+        print(json.dumps(information, sort_keys=True, indent=2))
+        return 0
+    if args.size is not None or (suite != "rp" and any((args.judge_model_id, args.judge_model, args.judge_base_url,
+                                                         args.judge_api_key, args.private_transcripts))):
+        raise ValueError("unsupported test set options")
+    args.suite = suite
+    if private_path is not None and args.private_cases is None and args.cases is None:
+        args.private_cases = Path(private_path)
+    if args.private_cases is not None and args.scratch_dir is None:
+        args.scratch_dir = store.root / "scratch"
+    library_cli.resolve_run(args)
+    result = _execute_suite(args, test_size=size, public_transcripts=True)
+    store.save_summary(args.model_id, result.id, args.test_set, result.status, result.result)
+    print(f"{args.test_set}  {result.id}  {result.status}")
+    print(f"{'Metric':<34} Value")
+    if result.result is not None:
+        for name, metric in result.result.metrics.items():
+            print(f"{name:<34} {metric.value if metric.value is not None else 'n/a'}")
+        if (judge_mode := result.result.settings.engine_options.get("judge_mode")) is not None:
+            print(f"{'judge_mode':<34} {judge_mode}")
+    return 0 if result.status == "complete" else 3
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Dispatch model discovery, fit estimates and evaluation runs."""
     parser = argparse.ArgumentParser(
         prog="modellab", description="A test bench for local language models."
     )
+    library_cli.library_argument(parser)
     commands = parser.add_subparsers(dest="command", required=True)
     for name, description in (
         ("scout", "Discover models, quantizations, and engine forks."),
@@ -649,6 +748,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         ("golden", "Extract public GGUF validation records."),
         ("run", "Measure speed and evaluate task suites."),
         ("report", "Write run reports and a results table."),
+        ("registry", "Manage an external registry of model configurations."),
+        ("tests", "Manage and run per-model test sets."),
     ):
         command = commands.add_parser(name, help=description, description=description)
         if name == "fit":
@@ -657,26 +758,34 @@ def main(argv: Sequence[str] | None = None) -> int:
             _golden_arguments(command)
         elif name == "scout":
             _scout_arguments(command)
+        elif name == "registry":
+            library_cli.registry_arguments(command)
+        elif name == "tests":
+            _tests_arguments(command)
         elif name == "report":
             command.add_argument("--runs-dir", type=Path, required=True, help="Directory holding stored run attempts.")
             command.add_argument("--run", metavar="ID", help="Render Markdown only for this attempt.")
             command.add_argument("--csv", type=Path, help="Cross-run CSV path (default: results.csv in the output directory).")
             command.add_argument("--out", type=Path, help="Output directory (default: the runs directory).")
         elif name == "run":
+            library_cli.library_argument(command)
             suites = command.add_subparsers(dest="suite", required=True)
             speed = suites.add_parser("speed", help="Run a synthetic speed matrix against an explicit endpoint.")
             _speed_arguments(speed)
-            for name in ("tools", "reasoning", "coding", "writing"):
+            for name in ("tools", "reasoning", "coding", "writing", "rp"):
                 suite = suites.add_parser(name, help=f"Evaluate the {name} suite and save aggregates only.")
                 _suite_arguments(suite, name)
     args = parser.parse_args(argv)
     if args.command == "run":
         try:
+            library_cli.resolve_run(args)
             return _speed(args) if args.suite == "speed" else _suite(args)
         except KeyboardInterrupt:
             print("Run interrupted.")
             return 3
         except ServerError as error:
+            parser.error(str(error))
+        except library.LibraryPathError as error:
             parser.error(str(error))
         except (OSError, ValueError):
             parser.error("invalid run settings, cases or unavailable results directory; no private data logged")
@@ -702,14 +811,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "fit":
         try:
+            library_cli.resolve_fit(args)
             report = _fit(args)
         except (OSError, ValidationError) as error:
             parser.error(str(error))
+        except library.LibraryPathError as error:
+            parser.error(str(error))
+        except ValueError:
+            parser.error("invalid fit model, preset or settings")
         if args.json:
             print(report.to_json())
         else:
             _print_fit(report)
         return {Decision.FITS: 0, Decision.DOES_NOT_FIT: 1, Decision.INCOMPLETE: 3}[report.decision]
+    if args.command in ("registry", "tests"):
+        try:
+            return library_cli.registry_command(args) if args.command == "registry" else _tests(args)
+        except KeyboardInterrupt:
+            print("Operation interrupted.")
+            return 3
+        except library.LibraryPathError as error:
+            parser.error(str(error))
+        except (OSError, ValueError, RecursionError, ServerError):
+            parser.error("invalid library path, record, or command settings")
     try:
         reports, rows = write_reports(args.runs_dir, run_id=args.run, csv_path=args.csv, out_directory=args.out)
     except ReportError as error:

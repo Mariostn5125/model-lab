@@ -1,7 +1,7 @@
 """Bounded task suites with aggregate-only run artifacts."""
 
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 import json
 from pathlib import Path
 
@@ -9,7 +9,8 @@ from modellab import privacy
 from modellab.domain import CacheType, ExperimentSettings, HardwareProfile, Metric, Result, ResultStatus
 from modellab.engines import EngineAdapter, ErrorCode, GenerationRequest, LlamaCppAdapter, Message
 from modellab.engines.openai import OpenAIAdapter
-from modellab.runner import ArtifactDigests, RunJournal
+from modellab.runner import ArtifactDigests, RunJournal, _atomic_json
+from modellab.sampling import Sampling
 from modellab.suites.schema import CaseError, read_json_document
 
 
@@ -29,11 +30,31 @@ class SuiteRun:
     v100_preflight: dict[str, object] | None
 
 
+def write_transcript(root: Path, run_id: str, index: int, record: dict, *adapters: EngineAdapter | None) -> None:
+    keys = sorted({adapter._api_key for adapter in adapters if isinstance(adapter, OpenAIAdapter) and adapter._api_key},
+                  key=len, reverse=True)
+
+    def redact(value: object) -> object:
+        if isinstance(value, str):
+            for key in keys:
+                value = value.replace(key, "[redacted]")
+        elif isinstance(value, dict):
+            return {redact(name): redact(item) for name, item in value.items()}
+        elif isinstance(value, list):
+            return [redact(item) for item in value]
+        return value
+
+    destination = root / run_id / "transcripts"
+    with privacy.open_directory(destination, create=True):
+        _atomic_json(destination / f"case-{index:04d}.json", redact(record) if keys else record)
+
+
 def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Path | None = None,
               private_cases: Path | None = None, scratch_dir: Path | None = None, private_base_url: str | None = None,
               min_count: int = privacy.DEFAULT_MIN_COUNT, runs_directory: Path | None = None, output_tokens: int = 256,
               artifacts: ArtifactDigests = ArtifactDigests(), retry_of: str | None = None,
-              profile: HardwareProfile | None = None) -> SuiteRun:
+              profile: HardwareProfile | None = None, sampling: Sampling | None = None,
+              test_size: str | None = None, public_transcripts: bool = False) -> SuiteRun:
     from modellab.suites import reasoning, tools
 
     if suite not in ("tools", "reasoning") or type(output_tokens) is not int or not 1 <= output_tokens <= 65536:
@@ -54,6 +75,10 @@ def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Pat
     scratch = privacy.scratch_path(scratch_dir) if scratch_dir is not None else None
     document, dataset_sha256 = read_json_document(path, private=private)
     cases = module.load_cases(document)
+    if test_size is not None:
+        if suite != "tools":
+            raise CaseError("test size is only supported for tool cases")
+        cases = tools.select_cases(cases, test_size)
     version = document["schema_version"]
     source = "private" if private else "synthetic_file" if cases_path is not None else "synthetic_builtin"
     malformed = {ErrorCode.MALFORMED_JSON, ErrorCode.MALFORMED_RESPONSE, ErrorCode.RESPONSE_TOO_LARGE}
@@ -62,7 +87,7 @@ def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Pat
         replay = stack.enter_context(privacy.scratch_replay(scratch)) if scratch is not None else None
         journal = RunJournal(adapter, suite, runs_directory=runs_directory, retry_of=retry_of, artifacts=artifacts,
                              output_tokens=output_tokens, source=source, min_count=min_count if private else None,
-                             profile=profile, suite_version=version)
+                             profile=profile, suite_version=version, sampling=sampling, test_size=test_size)
 
         def work() -> str | None:
             if replay is not None:
@@ -75,11 +100,11 @@ def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Pat
             observations: list[Evaluation | ErrorCode] = []
             reason = None
             try:
-                for case in cases:
+                for index, case in enumerate(cases, 1):
                     history = case.history if suite == "tools" else ()
                     request = GenerationRequest(model=model, messages=(*history, Message("user", case.prompt)), max_tokens=output_tokens,
                                                 temperature=0, tools=case.tools if suite == "tools" else (),
-                                                tool_choice="auto" if suite == "tools" else None)
+                                                tool_choice="auto" if suite == "tools" else None, sampling=sampling)
                     try:
                         preflight = adapter.preflight(request)
                         response = adapter.generate(request) if preflight.ok else None
@@ -96,6 +121,11 @@ def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Pat
                                             else ErrorCode.SERVER_ERROR)
                     else:
                         observations.append(module.evaluate(case, response))
+                        if public_transcripts and not private:
+                            write_transcript(privacy.output_root(privacy.WORKSPACE / "results"), journal.id, index,
+                                             {"case_id": case.id, "messages": [asdict(item) for item in request.messages],
+                                              "reply": response.text, "tool_calls": [asdict(item) for item in response.tool_calls]},
+                                             adapter)
             except KeyboardInterrupt:
                 reason = "interrupted"
             except Exception:

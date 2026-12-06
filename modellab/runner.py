@@ -10,6 +10,7 @@ import subprocess
 import sys
 from time import perf_counter_ns, time_ns
 from uuid import uuid4
+from modellab.sampling import Sampling
 
 from modellab import privacy
 from modellab.benchmark import GENERATOR_VERSION, SpeedConfig, Tokenizer, prompt_cache_policy, run_speed_cell
@@ -59,7 +60,8 @@ def _atomic_json(path: Path, value: object) -> None:
 
 
 _SOURCE_ROOT = Path(__file__).resolve().parents[1]
-_SOURCE_ASSETS = ("bin/modellab", "suites/data/reasoning.json", "suites/data/tools.json", "suites/data/tools-v1.json")
+_SOURCE_ASSETS = ("bin/modellab", "suites/data/reasoning.json", "suites/data/tools.json", "suites/data/tools-v1.json",
+                  "suites/data/rp.json")
 
 
 def _git(root: Path, *args: str) -> bytes | None:
@@ -217,7 +219,9 @@ class RunJournal:
                  speed: SpeedConfig | None = None, output_tokens: int = 256,
                  source: str = "synthetic_builtin", min_count: int | None = None,
                  artifacts: ArtifactDigests = ArtifactDigests(), profile: HardwareProfile | None = None,
-                 suite_version: int = 1, wall_clock: Callable[[], int] = time_ns) -> None:
+                 suite_version: int = 1, wall_clock: Callable[[], int] = time_ns,
+                 sampling: Sampling | None = None, test_size: str | None = None,
+                 judge_mode: str | None = None) -> None:
         if suite not in privacy.SUITES or (suite == "speed") != (speed is not None):
             raise ValueError("invalid run suite")
         if type(suite_version) is not int or (suite_version != 1 and (suite != "tools" or suite_version != 2)):
@@ -235,6 +239,21 @@ class RunJournal:
             settings.update(model_context_limit=speed.model_context_limit, contexts=list(speed.contexts),
                             mtp_modes=list(speed.mtp_modes), output_tokens=speed.output_tokens, stream=speed.stream,
                             seed=speed.seed, warmups=speed.warmups, repeats=speed.repeats)
+            sampling = speed.sampling
+        if sampling is not None:
+            sampling.validate()
+            settings.update({key: value for key, value in sampling.settings.items() if key != "max_tokens"})
+            if sampling.extra:
+                settings["extra_engine_options_unrecorded"] = True
+        if test_size is not None:
+            if suite not in ("tools", "rp") or test_size not in ("small", "medium", "big"):
+                raise ValueError("invalid test set size")
+            settings["test_size"] = test_size
+        if judge_mode is not None:
+            if suite != "rp" or judge_mode not in ("self_judged", "separate_judge"):
+                raise ValueError("invalid RP judge mode")
+            settings.update(judge_mode=judge_mode, rubric=privacy.RP_RUBRIC_VERSION,
+                            judge_temperature=0, judge_max_tokens=privacy.RP_JUDGE_MAX_TOKENS)
         source = privacy.choice(source, ("synthetic_builtin", "synthetic_file", "private", "synthetic_generated"))
         engine = _engine_manifest(adapter)
         self.manifest: dict[str, object] = {

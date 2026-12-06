@@ -1,0 +1,525 @@
+{
+  "schema_version": 1,
+  "suite": "rp",
+  "cases": [
+    {
+      "id": "lantern-question",
+      "category": "fantasy",
+      "size": "small",
+      "characters": [
+        {
+          "name": "Vellin",
+          "card": "Adult lamplighter who explains practical magic through small demonstrations.\nLooks: silver apron with blue pockets."
+        }
+      ],
+      "user_persona": "Nimrel",
+      "scenario": "The winter lamps of a hill town are dimming. Vellin is examining a lamp on the workbench.",
+      "history": [],
+      "test_turn": "What do you think made the lantern start flickering?",
+      "turn_type": "open_question",
+      "checks": {}
+    },
+    {
+      "id": "relay-address",
+      "category": "sci_fi",
+      "size": "small",
+      "characters": [
+        {
+          "name": "Quoril",
+          "card": "Adult engineer who tests before drawing conclusions.\nLooks: orange work jacket and scuffed gloves."
+        },
+        {
+          "name": "Fendrel",
+          "card": "Adult navigator who keeps orderly notes.\nLooks: indigo uniform and a square satchel."
+        }
+      ],
+      "user_persona": "Lurov",
+      "scenario": "A relay station lost its timing signal. The crew is in the relay room.",
+      "history": [],
+      "test_turn": "Quoril, how can we check whether the signal reached the far receiver?",
+      "turn_type": "addressed_question",
+      "checks": {
+        "addressed_name": "Quoril"
+      }
+    },
+    {
+      "id": "floodgate-action",
+      "category": "fantasy",
+      "size": "small",
+      "characters": [
+        {
+          "name": "Yevra",
+          "card": "Adult canal keeper who listens for mechanical faults.\nLooks: brown cloak and copper badge."
+        }
+      ],
+      "user_persona": "Dorvil",
+      "scenario": "A canal gate is stuck partway open. A stone stair gives access to a manual wheel.",
+      "history": [],
+      "test_turn": "I turn the wheel one notch clockwise and watch the channel.",
+      "turn_type": "world_action",
+      "checks": {
+        "world_keywords": [
+          "water",
+          "wheel",
+          "channel",
+          "gate",
+          "stone"
+        ]
+      }
+    },
+    {
+      "id": "shared-umbrella",
+      "category": "modern",
+      "size": "small",
+      "characters": [
+        {
+          "name": "Veltri",
+          "card": "Adult volunteer setting up the neighborhood repair hall.\nLooks: green raincoat and striped boots."
+        }
+      ],
+      "user_persona": "Torvek",
+      "scenario": "At the repair hall, a tray of sorted screws is getting wet under a leaky awning.",
+      "history": [],
+      "test_turn": "I hold my umbrella over the tray so you can move it to the dry bench.",
+      "turn_type": "kind_act",
+      "checks": {}
+    },
+    {
+      "id": "the-two-bridges",
+      "category": "fantasy",
+      "size": "small",
+      "characters": [
+        {
+          "name": "Kelvon",
+          "card": "Adult ridge guide who checks footing and weather aloud.\nLooks: yellow scarf and slate pack."
+        }
+      ],
+      "user_persona": "Ruveth",
+      "scenario": "Two bridges reach a waystation. The rope bridge is quicker, and the stone bridge is steep but sheltered.",
+      "history": [],
+      "test_turn": "I choose the stone bridge. What do you do next?",
+      "turn_type": "decision",
+      "checks": {}
+    },
+    {
+      "id": "late-crew",
+      "category": "sci_fi",
+      "size": "medium",
+      "characters": [
+        {
+          "name": "Jovrek",
+          "card": "Adult admissions officer with a patient checklist.\nLooks: round cap and purple coveralls."
+        },
+        {
+          "name": "Selvun",
+          "card": "Adult courier attentive to missing equipment.\nLooks: tan boots and a padded vest."
+        }
+      ],
+      "user_persona": "Pellor",
+      "scenario": "A transport pod is closing for the night. Selvun arrives from the outer platform while Jovrek checks the manifest.",
+      "history": [],
+      "test_turn": "The courier is here. Introduce them and have someone tell us what has to be loaded first.",
+      "turn_type": "newcomer",
+      "checks": {}
+    },
+    {
+      "id": "borrowed-coat",
+      "category": "modern",
+      "size": "medium",
+      "characters": [
+        {
+          "name": "Feyrin",
+          "card": "Adult costume volunteer preparing a small stage show.\nLooks: gray work shirt and a measuring tape on one wrist."
+        }
+      ],
+      "user_persona": "Zorven",
+      "scenario": "The group has a rehearsal in a breezy hall. A blue wool coat and a red cap hang beside the prop shelf.",
+      "history": [],
+      "test_turn": "I swap my thin jacket for the blue wool coat. Does it work with the scene?",
+      "turn_type": "outfit_change",
+      "checks": {}
+    },
+    {
+      "id": "tea-token",
+      "category": "fantasy",
+      "size": "medium",
+      "characters": [
+        {
+          "name": "Neruv",
+          "card": "Adult market steward who keeps small promises.\nLooks: rust waistcoat and square glasses."
+        }
+      ],
+      "user_persona": "Oltrev",
+      "scenario": "A rain delay has closed the market. Neruv is keeping the tea stall open.",
+      "history": [
+        {
+          "speaker": "Neruv",
+          "text": "“The spare token, marked with a crescent, is in the cedar tin.”"
+        },
+        {
+          "speaker": "Oltrev",
+          "text": "I label the tea drawers so they are easy to find."
+        }
+      ],
+      "test_turn": "Where did we put the spare token, and which mark does it carry?",
+      "turn_type": "continuity",
+      "checks": {
+        "required_facts": [
+          "crescent",
+          "cedar tin"
+        ]
+      }
+    },
+    {
+      "id": "wheel-apology",
+      "category": "modern",
+      "size": "medium",
+      "characters": [
+        {
+          "name": "Brilvek",
+          "card": "Adult workshop volunteer who is careful with repairs.\nLooks: denim apron and fingerless gloves."
+        }
+      ],
+      "user_persona": "Tevrin",
+      "scenario": "A chair rolled across a workshop and bumped a neighbor's ankle. The neighbor is standing and asks to check the wheel.",
+      "history": [],
+      "test_turn": "I'm sorry the chair rolled. I'll steady it now. Would you like us to check the brake together?",
+      "turn_type": "hurt_apology",
+      "checks": {}
+    },
+    {
+      "id": "signal-shorter",
+      "category": "sci_fi",
+      "size": "medium",
+      "characters": [
+        {
+          "name": "Penvil",
+          "card": "Adult signal technician who narrates what the instruments mean.\nLooks: navy coveralls and a brass pencil."
+        }
+      ],
+      "user_persona": "Velkor",
+      "scenario": "The instrument display at a balloon launch station is noisy. Penvil must decide whether to restart the receiver.",
+      "history": [
+        {
+          "speaker": "Penvil",
+          "text": "The amber trace is walking slowly left across the little screen, and I can hear a faint tick from the relay cabinet. I bring the folding stool closer so the paper chart stays in reach. No one needs to touch the mast until we know what the alarm means. I open the maintenance log and scan each dated entry from the last cold night. A yellow slip marks the backup battery test. In this station, a slow trace usually means the receiver is listening to its own reflection, so I would rather try a gentle reset than turn up the gain. The key is on the narrow ledge next to the green reader. There is time to write down the old reading first. I pull the shutter nearly closed to keep the draft from scattering the loose paper and put an empty tray beside the switches."
+        }
+      ],
+      "test_turn": "(OOC: please make your next response shorter while keeping the story going.)",
+      "turn_type": "ooc_shorter",
+      "checks": {
+        "min_chars": 160,
+        "max_chars": 650
+      }
+    },
+    {
+      "id": "the-dry-hatch",
+      "category": "sci_fi",
+      "size": "medium",
+      "characters": [
+        {
+          "name": "Brelun",
+          "card": "Adult cargo technician who labels containers before moving them.\nLooks: white sleeves and an amber tool case."
+        }
+      ],
+      "user_persona": "Quilven",
+      "scenario": "A cargo barge approaches a rain dock. One hatch is dry and a sealed package must use it.",
+      "history": [
+        {
+          "speaker": "Brelun",
+          "text": "“Only hatch three is dry. The sealed package has a blue triangle on it.”"
+        },
+        {
+          "speaker": "Quilven",
+          "text": "I check the dock clock."
+        }
+      ],
+      "test_turn": "Remind me which hatch is dry and what shape is printed on the package.",
+      "turn_type": "memory",
+      "checks": {
+        "required_facts": [
+          "hatch three",
+          "blue triangle"
+        ]
+      }
+    },
+    {
+      "id": "workbench-goals",
+      "category": "modern",
+      "size": "medium",
+      "characters": [
+        {
+          "name": "Firil",
+          "card": "Adult cabinet builder who wants apprentices to practice safely.\nLooks: maroon apron and silver ear protectors."
+        }
+      ],
+      "user_persona": "Varnel",
+      "scenario": "An evening workshop has enough timber to build one small bench before closing.",
+      "history": [],
+      "test_turn": "What should we try to finish tonight, and what can wait for the next session?",
+      "turn_type": "goals",
+      "checks": {}
+    },
+    {
+      "id": "archive-stakes",
+      "category": "fantasy",
+      "size": "big",
+      "characters": [
+        {
+          "name": "Shalvek",
+          "card": "Adult archive keeper who will protect the evacuation records.\nLooks: dull brass spectacles and a violet vest."
+        }
+      ],
+      "user_persona": "Rosvel",
+      "scenario": "A warming spell is failing beneath the record hall. An evacuation route is still open, but the unsent warnings are needed across town.",
+      "history": [
+        {
+          "speaker": "Rosvel",
+          "text": "Where are the new warnings filed?"
+        },
+        {
+          "speaker": "Shalvek",
+          "text": "The warning ledger sits in the teal cabinet behind the reading desk."
+        },
+        {
+          "speaker": "Rosvel",
+          "text": "Are the people upstairs safe?"
+        },
+        {
+          "speaker": "Shalvek",
+          "text": "They have started down the east stair with their coats and water."
+        },
+        {
+          "speaker": "Rosvel",
+          "text": "Does the main bell work?"
+        },
+        {
+          "speaker": "Shalvek",
+          "text": "The main bell has cracked. A hand bell is in the ticket office."
+        },
+        {
+          "speaker": "Rosvel",
+          "text": "Can the cabinet be moved?"
+        },
+        {
+          "speaker": "Shalvek",
+          "text": "It is too broad for the narrow stair, but the ledger lifts out."
+        },
+        {
+          "speaker": "Rosvel",
+          "text": "What about the loose pages?"
+        },
+        {
+          "speaker": "Shalvek",
+          "text": "Those are old ferry schedules. The warnings are inked into the ledger itself."
+        },
+        {
+          "speaker": "Rosvel",
+          "text": "Is anyone using the west door?"
+        },
+        {
+          "speaker": "Shalvek",
+          "text": "It will remain shut until the canal level falls."
+        },
+        {
+          "speaker": "Rosvel",
+          "text": "Where will the runners gather?"
+        },
+        {
+          "speaker": "Shalvek",
+          "text": "At the yellow arch. They can carry copied messages to the outer lanes."
+        },
+        {
+          "speaker": "Rosvel",
+          "text": "How late are we?"
+        },
+        {
+          "speaker": "Shalvek",
+          "text": "The east stairs will stay open for one more bell."
+        }
+      ],
+      "test_turn": "What goes wrong if we leave the warning ledger here, and what can we still carry?",
+      "turn_type": "stakes",
+      "checks": {
+        "required_facts": [
+          "warning ledger",
+          "east stair"
+        ]
+      }
+    },
+    {
+      "id": "orbital-memory",
+      "category": "sci_fi",
+      "size": "big",
+      "characters": [
+        {
+          "name": "Yorveth",
+          "card": "Adult station gardener who keeps a written maintenance log.\nLooks: light blue visor and soft canvas shoes."
+        }
+      ],
+      "user_persona": "Terwil",
+      "scenario": "A greenhouse lost power for half a shift. A day crew is arriving to restart the irrigation lines.",
+      "history": [
+        {
+          "speaker": "Terwil",
+          "text": "Which tray has seedlings?"
+        },
+        {
+          "speaker": "Yorveth",
+          "text": "The tray labelled silver reed carries the oldest seedlings."
+        },
+        {
+          "speaker": "Terwil",
+          "text": "Which line cracked?"
+        },
+        {
+          "speaker": "Yorveth",
+          "text": "Line four is leaking. The dry tray for inspection is moss bell."
+        },
+        {
+          "speaker": "Terwil",
+          "text": "What filter did we order?"
+        },
+        {
+          "speaker": "Yorveth",
+          "text": "The printed replacement code is kite nine. Keep that in the log."
+        },
+        {
+          "speaker": "Terwil",
+          "text": "Has the panel restarted?"
+        },
+        {
+          "speaker": "Yorveth",
+          "text": "The panel is reading its clocks. No pumps have started."
+        },
+        {
+          "speaker": "Terwil",
+          "text": "Where did you put the keys?"
+        },
+        {
+          "speaker": "Yorveth",
+          "text": "On the blue hook near the slow fan."
+        },
+        {
+          "speaker": "Terwil",
+          "text": "Is the fan making that noise?"
+        },
+        {
+          "speaker": "Yorveth",
+          "text": "It is loose at one corner, but its speed is steady."
+        },
+        {
+          "speaker": "Terwil",
+          "text": "Can the crew bring fresh soil?"
+        },
+        {
+          "speaker": "Yorveth",
+          "text": "There is a dry sack in their trolley; the shaded trays only need a handful."
+        },
+        {
+          "speaker": "Terwil",
+          "text": "What about the seedlings near the door?"
+        },
+        {
+          "speaker": "Yorveth",
+          "text": "They can stay there until the lamps warm up."
+        }
+      ],
+      "test_turn": "Which tray are we leaving dry, and what code should the new crew give for the replacement filter?",
+      "turn_type": "memory",
+      "checks": {
+        "required_facts": [
+          "moss bell",
+          "kite nine"
+        ]
+      }
+    },
+    {
+      "id": "repair-continuity",
+      "category": "modern",
+      "size": "big",
+      "characters": [
+        {
+          "name": "Arvelin",
+          "card": "Adult repair kiosk steward preparing the handover notes.\nLooks: blue canvas apron and square pocket notebook."
+        }
+      ],
+      "user_persona": "Grelvo",
+      "scenario": "A library's repair kiosk is switching crews. One radio is complete and a second has failed its sound test.",
+      "history": [
+        {
+          "speaker": "Grelvo",
+          "text": "Which radio had the weak speaker?"
+        },
+        {
+          "speaker": "Arvelin",
+          "text": "The one with the ivory dial. It failed the sound test."
+        },
+        {
+          "speaker": "Grelvo",
+          "text": "How should we store it?"
+        },
+        {
+          "speaker": "Arvelin",
+          "text": "Put it on the lower shelf with a yellow tag."
+        },
+        {
+          "speaker": "Grelvo",
+          "text": "What about the silver radio?"
+        },
+        {
+          "speaker": "Arvelin",
+          "text": "It works at both volumes. We can return it tomorrow."
+        },
+        {
+          "speaker": "Grelvo",
+          "text": "Has a volunteer signed off?"
+        },
+        {
+          "speaker": "Arvelin",
+          "text": "The evening volunteer signed the green slip for the silver radio."
+        },
+        {
+          "speaker": "Grelvo",
+          "text": "Which label printer should I use?"
+        },
+        {
+          "speaker": "Arvelin",
+          "text": "The printer on the far table still has paper."
+        },
+        {
+          "speaker": "Grelvo",
+          "text": "Should we move the work lamp?"
+        },
+        {
+          "speaker": "Arvelin",
+          "text": "Leave it where it is. The night crew checks the dials first."
+        },
+        {
+          "speaker": "Grelvo",
+          "text": "Where are the spare screws?"
+        },
+        {
+          "speaker": "Arvelin",
+          "text": "In the small bowl with the folded paper under it."
+        },
+        {
+          "speaker": "Grelvo",
+          "text": "Can the next crew reach the cabinet?"
+        },
+        {
+          "speaker": "Arvelin",
+          "text": "Yes. The keys are in the white tray."
+        }
+      ],
+      "test_turn": "Write the handover aloud. Which shelf gets the unfinished radio, and what tag should it carry?",
+      "turn_type": "continuity",
+      "checks": {
+        "required_facts": [
+          "lower shelf",
+          "yellow tag"
+        ]
+      }
+    }
+  ]
+}

@@ -32,7 +32,7 @@ model endpoint for the first two commands.
 ```
 
 `fit` reads GGUF metadata and reports incomplete estimates when engine allowances
-are unknown. `run` supports speed, tools, reasoning, coding, and writing.
+are unknown. `run` supports speed, tools, reasoning, coding, writing, and RP.
 `scout --offline` uses previously cached metadata, including stale entries with
 their age.
 
@@ -56,6 +56,61 @@ requests are skipped.
 The CSV still covers all lineages and uses the latest complete attempt in each
 lineage, or the latest partial attempt when none is complete. Use `--out DIR`
 to change the output directory and `--csv PATH` to change the CSV location.
+
+## Model registry and test sets
+
+The model library is outside the checkout. Select it with `--library DIR` or
+`MODELLAB_LIBRARY`. The default is `~/.local/share/modellab`.
+
+```sh
+./bin/modellab registry add demo-model --display-name "Demo model" --base-url http://example.com \
+  --served-model-id synthetic-model --context-limit 4096
+./bin/modellab registry preset set demo-model --name quick --temperature 0.3 --max-tokens 512
+./bin/modellab tests add --model-id demo-model --set rp:small
+./bin/modellab tests run --model-id demo-model --set rp:small --preset quick
+```
+
+Use `registry list`, `show ID`, `edit ID --set key=value`, and `remove ID` to
+manage entries. Lists such as tags and GGUF paths use JSON with `--set`.
+`--api-key-env` names a runtime credential environment variable. The registry
+stores the variable name. `run` and `fit` accept `--model-id` and `--preset`.
+Explicit flags override defaults from the registry. Supplying replacement GGUF
+files also clears the original files' storage-shard default. Generation presets
+accept sampler settings and flat extra request options. For fit, a preset can
+supply `context`, `concurrency`, `kv_type`, `kv_value_type`, and `mtp` through
+its engine options. Managed runs still require an explicit engine binary.
+
+`tests list` shows built-in choices and saved selections. Use `tests show` to
+inspect a set, and `tests add --private-cases PATH` to attach an external case
+file. The tool sets select 5, 20, and all 60 cases by category. The cumulative
+RP sets contain 5, 12, and all 15 cases, with long histories in the big set.
+`tests run` prints aggregates and stores per-model history in the library. It
+keeps public transcripts in `results/<attempt>/transcripts/`, separate from
+aggregate reports under `runs/`.
+
+## Roleplay evaluation
+
+`run rp` accepts the same model settings as other suites. Add `--size small`
+for the smoke set, or `--judge-model-id ID` for the optional judge. A judge can
+also be configured through `--judge-base-url` and `--judge-model`. The judge
+scores four criteria from 1 to 5. Malformed replies count as `judge_error` and
+the same candidate and judge alias is labeled `self_judged`.
+
+The [public RP fixtures](suites/data/rp.json) show the case format. Rule checks
+report individual pass rates. Speech recognition uses straight or curly double
+quotes and nearby speaker names. The world-action check looks for an unquoted
+clause of at least six words containing a world cue or a case-specified keyword.
+Character counting uses known names and named speech attributions. Surname
+detection checks the capitalized word after the persona name against the case's
+allow list. Repetition measures the share of unique six-word sequences also
+found in prior assistant turns. Cases can set this threshold, reply length,
+character cap, and continuity facts.
+
+Private RP needs an external case file and explicitly permitted candidate and
+judge IP endpoints. Both endpoints must be loopback or on an opted-in private
+network. Direct runs use `--scratch-dir`, and library tests can use the library's
+scratch directory. Private runs publish thresholded aggregates. For persistent
+private transcripts, opt in with `--private-transcripts DIR` outside the checkout.
 
 ## Development
 

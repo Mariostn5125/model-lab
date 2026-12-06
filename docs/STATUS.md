@@ -600,6 +600,20 @@
   storage bytes reported when the tensor directory is complete. `./check.sh`
   passed with 309 tests passing and 45 environment-dependent skips.
 
+- B1 adds an external model registry with validated entries, named presets,
+  atomic edits, and environment variable names for credentials. Fit and run
+  accept model and preset IDs. Explicit settings override registry defaults.
+- The per-model test library records selected tools and RP sets and aggregate
+  run history. The public sets contain 5/20/60 tool cases and 5/12/15 RP
+  cases. Public RP fixtures cover all 13 turn types and include long-history
+  cases. Deterministic checks have individual pass rates. The optional fixed
+  judge reports four rubric scores, judge errors, and self-judged runs.
+- Public transcripts are stored separately from neutral run aggregates. Private
+  RP requires explicit permitted endpoints for both candidate and judge.
+  Private aggregates retain the minimum-count boundary and transcripts require
+  an explicit external directory. Judge rationales remain transient.
+  `./check.sh` passed with 320 tests passing and 46 environment-dependent skips.
+
 ## Next
 
 - Compare strong local models on v2 to measure how well the new cases separate

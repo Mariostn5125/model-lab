@@ -12,6 +12,7 @@ import math
 import re
 from typing import Self
 
+from modellab.sampling import Sampling
 
 class Support(StrEnum):
     SUPPORTED = "supported"
@@ -96,6 +97,7 @@ class GenerationRequest:
     speculative_tokens: int | None = None
     key_cache_type: str | None = None
     value_cache_type: str | None = None
+    sampling: Sampling | None = field(default=None, repr=False)
 
     def validate(self) -> None:
         """Reject invalid input with static messages, never echo prompt data."""
@@ -111,6 +113,8 @@ class GenerationRequest:
             raise ValueError("max_tokens must be a positive integer")
         if type(self.temperature) not in (int, float) or not 0 <= self.temperature <= 2 or not math.isfinite(self.temperature):
             raise ValueError("temperature must be finite and between zero and two")
+        if self.sampling is not None:
+            self.sampling.validate()
         if not isinstance(self.tools, tuple):
             raise ValueError("tools must be a tuple")
         names: set[str] = set()

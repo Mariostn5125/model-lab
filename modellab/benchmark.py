@@ -23,6 +23,7 @@ from modellab.engines import (
     EngineAdapter, ErrorCode, GenerationRequest, GenerationResponse, Message, Support,
 )
 from modellab.engines.openai import OpenAIAdapter, _Fault
+from modellab.sampling import Sampling
 
 if TYPE_CHECKING:
     from modellab.runner import SpeedRun
@@ -61,6 +62,7 @@ class SpeedConfig:
     repeats: int = 3
     seed: int = 0
     stream: bool = True
+    sampling: Sampling | None = None
 
     def __post_init__(self) -> None:
         for value, minimum, maximum in ((self.model_context_limit, 1, 2**31 - 1),
@@ -78,6 +80,8 @@ class SpeedConfig:
             raise ValueError("MTP modes require unique on, off or uncontrolled entries")
         if type(self.stream) is not bool:
             raise ValueError("stream must be boolean")
+        if self.sampling is not None:
+            self.sampling.validate()
 
 
 @dataclass(frozen=True)
@@ -270,7 +274,7 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
         "prompt_cache": prompt_cache_policy(adapter), "seed": str(config.seed),
         "generation_seed": "requested_server_compliance_unverified" if isinstance(adapter, SpeedEndpoint) else "adapter_uncontrolled",
         "socket_timeout_seconds": str(adapter._timeout) if isinstance(adapter, SpeedEndpoint) else "adapter_defined",
-        "temperature": "0",
+        "temperature": str(config.sampling.settings.get("temperature", 0) if config.sampling else 0),
         "generator": GENERATOR_VERSION, "model_context_limit": str(config.model_context_limit),
         "context_limit_source": "caller_asserted", "cache_types": "uncontrolled_schema_placeholders",
         "warmups": str(config.warmups), "repeats": str(config.repeats),
@@ -301,7 +305,7 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
         return result(ResultStatus.UNSUPPORTED, "context_limit_exceeded_with_output_reserve")
     request = GenerationRequest(model=model, messages=(Message("user", "synthetic preflight"),),
                                 stream=config.stream, max_tokens=config.output_tokens, temperature=0,
-                                mtp_enabled=None if mtp_mode == "uncontrolled" else mtp_mode == "on")
+                                mtp_enabled=None if mtp_mode == "uncontrolled" else mtp_mode == "on", sampling=config.sampling)
     try:
         preflight = adapter.preflight(request)
     except Exception:
