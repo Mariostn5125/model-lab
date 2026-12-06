@@ -427,7 +427,7 @@ def _extended_suite(args: argparse.Namespace, adapter: EngineAdapter, model: str
             config, experiment = {}, {"isolation_backend": "bubblewrap"}
             evaluator = coding.run_coding
             load = coding.load_cases
-        document, dataset_sha256 = read_json_document(path)
+        document, dataset_sha256 = read_json_document(path, private=private)
         cases = load(document)
         source = "private" if private else "synthetic_file" if args.cases is not None else "synthetic_builtin"
         if source == "synthetic_builtin":

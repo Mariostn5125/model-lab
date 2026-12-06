@@ -9,16 +9,23 @@ import tomllib
 
 from modellab.domain import HardwareProfile, ValidationError
 
+MAX_PROFILE_BYTES = 1024**2
+
 
 def load_profile(path: str | Path) -> HardwareProfile:
     """Load one strict versioned profile; filesystem errors propagate normally."""
     source = Path(path)
     try:
         with source.open("rb") as stream:
-            data = tomllib.load(stream)
+            raw = stream.read(MAX_PROFILE_BYTES + 1)
+        if len(raw) > MAX_PROFILE_BYTES:
+            raise ValidationError("profile exceeds size limit")
+        data = tomllib.loads(raw.decode("utf-8"))
         return HardwareProfile.from_dict(data)
     except (tomllib.TOMLDecodeError, ValidationError) as error:
         raise ValidationError(f"{source.name}: {error}") from error
+    except (ValueError, RecursionError):
+        raise ValidationError(f"{source.name}: invalid TOML encoding, number or nesting") from None
 
 
 def load_profiles(directory: str | Path) -> list[HardwareProfile]:

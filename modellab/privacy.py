@@ -86,13 +86,16 @@ def open_directory(path: Path, *, create: bool = False) -> Iterator[int]:
 
 
 @contextmanager
-def open_case(path: Path) -> Iterator[BinaryIO]:
+def open_case(path: Path, *, single_link: bool = False) -> Iterator[BinaryIO]:
     """Open the resolved regular file without following replacement symlinks."""
     with open_directory(path.parent) as directory:
         fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
         try:
-            if not S_ISREG(os.fstat(fd).st_mode):
+            status = os.fstat(fd)
+            if not S_ISREG(status.st_mode):
                 raise ValueError("case path must be a regular file")
+            if single_link and status.st_nlink != 1:
+                raise ValueError("linked files are not allowed")
             handle = os.fdopen(fd, "rb")
         except BaseException:
             os.close(fd)

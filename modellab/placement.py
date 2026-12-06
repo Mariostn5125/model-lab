@@ -8,6 +8,7 @@ memory conservatively adds workspace and loading transients to resident memory.
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 import json
+from math import prod
 import re
 
 from modellab.domain import CacheType, HardwareProfile, Model, Quantization, ValidationError
@@ -296,6 +297,8 @@ def estimate_fit(model: Model, quantization: Quantization, profile: HardwareProf
     active = set(layer_devices.values()) | set(placement.values())
     if not model.tensors:
         reasons[default].append("missing tensor inventory")
+    elif sum(prod(tensor.shape) for tensor in model.tensors) < model.total_parameters:
+        reasons[default].append("tensor inventory accounts for fewer parameters than declared")
     assignments: list[TensorAssignment] = []
     base_owners = {weight.shared_with or weight.tensor_name for weight in weights.tensors if weight.tensor_name not in heads}
     for weight in weights.tensors:

@@ -382,6 +382,8 @@ class OpenAIAdapter(EngineAdapter):
                 line = raw.decode("utf-8").rstrip("\r\n")
             except UnicodeError as error:
                 raise _Fault(ErrorCode.MALFORMED_JSON) from error
+            if total == len(raw):
+                line = line.removeprefix("\ufeff")
             if not line:
                 if event_type == "error":
                     raise _Fault(ErrorCode.SERVER_ERROR)

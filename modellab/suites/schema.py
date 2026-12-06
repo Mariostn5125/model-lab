@@ -50,9 +50,9 @@ def read_json(path: Path) -> object:
         raise CaseError("invalid or unreadable case JSON") from None
 
 
-def read_json_document(path: Path) -> tuple[object, str]:
+def read_json_document(path: Path, *, private: bool = False) -> tuple[object, str]:
     try:
-        with open_case(path) as handle:
+        with open_case(path, single_link=private) as handle:
             raw = handle.read(4 * 1024 * 1024 + 1)
         if len(raw) > 4 * 1024 * 1024:
             raise CaseError("case file exceeds size limit")
@@ -102,6 +102,17 @@ def equal(left: object, right: object) -> bool:
     return left == right
 
 
+def _enum_key(value: object) -> tuple:
+    """Hashable form with the same equality as validated JSON values."""
+    if isinstance(value, dict):
+        return (dict, frozenset((key, _enum_key(item)) for key, item in value.items()))
+    if isinstance(value, list):
+        return (list, tuple(_enum_key(item) for item in value))
+    if type(value) in (int, float):
+        return (int, value)
+    return (type(value), value)
+
+
 KEYWORDS = {
     "type", "required", "properties", "additionalProperties", "enum", "items",
     "minimum", "maximum", "minLength", "maxLength",
@@ -148,7 +159,7 @@ def check_schema(schema: object, depth: int = 0) -> None:
             raise CaseError("invalid schema enum")
         if any(not matches(value, without_enum) for value in values):
             raise CaseError("enum does not satisfy schema")
-        if any(equal(value, previous) for index, value in enumerate(values) for previous in values[:index]):
+        if len({_enum_key(value) for value in values}) != len(values):
             raise CaseError("duplicate schema enum values")
 
 

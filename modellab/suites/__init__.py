@@ -52,7 +52,7 @@ def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Pat
     builtin = privacy.WORKSPACE / "suites" / "data" / f"{suite}.json"
     path = privacy.case_path(private_cases or cases_path or builtin, private=private)
     scratch = privacy.scratch_path(scratch_dir) if scratch_dir is not None else None
-    document, dataset_sha256 = read_json_document(path)
+    document, dataset_sha256 = read_json_document(path, private=private)
     cases = module.load_cases(document)
     source = "private" if private else "synthetic_file" if cases_path is not None else "synthetic_builtin"
     malformed = {ErrorCode.MALFORMED_JSON, ErrorCode.MALFORMED_RESPONSE, ErrorCode.RESPONSE_TOO_LARGE}

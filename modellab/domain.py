@@ -15,6 +15,7 @@ from typing import Self, get_args, get_origin, get_type_hints
 
 
 SCHEMA_VERSION = 1
+MAX_RECORD_JSON_SIZE = 64 * 1024**2  # Characters for text inputs, bytes for binary inputs.
 
 
 class ValidationError(ValueError):
@@ -147,11 +148,19 @@ class Data:
         return json.dumps(self.to_dict(), sort_keys=True, indent=2, allow_nan=False)
 
     @classmethod
-    def from_json(cls, text: str) -> Self:
+    def from_json(cls, text: str | bytes | bytearray) -> Self:
+        if not isinstance(text, (str, bytes, bytearray)):
+            raise ValidationError(f"{cls.__name__}: expected JSON text or bytes")
+        if len(text) > MAX_RECORD_JSON_SIZE:
+            raise ValidationError(f"{cls.__name__}: JSON exceeds size limit")
         try:
             data = json.loads(text, object_pairs_hook=_object, parse_constant=_constant)
         except json.JSONDecodeError as error:
             raise ValidationError(f"{cls.__name__}: invalid JSON: {error.msg}") from error
+        except ValidationError:
+            raise
+        except (ValueError, RecursionError):
+            raise ValidationError(f"{cls.__name__}: invalid JSON encoding, number or nesting") from None
         return cls.from_dict(data)
 
 

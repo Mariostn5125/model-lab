@@ -512,6 +512,17 @@
   The five fixtures total 314,272 bytes. `./check.sh` passed with 257 tests
   passing and 44 existing environment-dependent skips.
 
+- Added seeded defensive fuzz coverage in `tests/fuzz/` for GGUF, domain
+  JSON, hardware TOML, CLI dispatch, fit completeness, SSE, tool schemas,
+  reports, and private path handling. The tests use workspace-local synthetic
+  data and rebuilt golden directories, with per-case time and memory limits.
+  `MODELLAB_FUZZ_ITERATIONS` enables a longer pass. Nine parser, fit,
+  performance, and privacy issues have regression tests and fixes recorded
+  in [TESTING.md](TESTING.md).
+- `./check.sh` passed in 18.6 seconds with 326 tests discovered, 282 passed,
+  and 44 environment-dependent skips. The 128-iteration fuzz pass also
+  passed all 25 tests.
+
 ## Next
 
 - Cross-check the GGML table and reviewed reference identities during

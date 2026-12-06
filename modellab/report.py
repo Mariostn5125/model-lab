@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from modellab import privacy
 from modellab.benchmark import GENERATOR_VERSION, METRICS
-from modellab.domain import CacheType, ResultStatus, RunStatus
+from modellab.domain import CacheType, ResultStatus, RunStatus, _object
 from modellab.engines import Feature, Support
 from modellab.engines.llama_cpp import LaunchCode
 from modellab.placement import Decision
@@ -366,13 +366,11 @@ def _cell(value: object, attempt: str, suite: str) -> Cell:
 
 
 def _read_json(path: Path) -> object:
-    with privacy.open_case(path) as handle:
-        if os.fstat(handle.fileno()).st_nlink != 1:
-            raise OSError("aggregate must not be a hard link")
+    with privacy.open_case(path, single_link=True) as handle:
         raw = handle.read(_MAX_RECORD_BYTES + 1)
     if len(raw) > _MAX_RECORD_BYTES:
         raise ValueError("aggregate exceeds size limit")
-    return json.loads(raw)
+    return json.loads(raw, object_pairs_hook=_object)
 
 
 def _load_attempt(directory: Path) -> Attempt | None:
