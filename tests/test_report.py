@@ -131,7 +131,58 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(rows[-1]["pass_rate"], "0.6")
         self.assertEqual(rows[-1]["invalid_outputs"], "1")
         self.assertEqual(rows[-1]["failure_count"], "1")
-        self.assertIn("| Pass rate | 0&#46;6 | fraction |", (self.runs / SUPPRESSED / "report.md").read_text())
+        self.assertIn("| Pass rate | 0.6 | fraction |", (self.runs / SUPPRESSED / "report.md").read_text())
+
+    def test_markdown_table_renders_numbers_and_escapes_numeric_looking_text(self) -> None:
+        writing = deepcopy(RECORDS[3])
+        metrics = writing["results"][0]["metrics"]
+        metrics["win_rate"]["value"] = 0.95
+        metrics["order_bias"]["value"] = -0.75
+        metrics["wins"]["value"] = 9_007_199_254_740_993
+        self.populate([writing])
+        self.cli("--run", WRITING)
+        markdown = (self.runs / WRITING / "report.md").read_text()
+        for line in ("| Win rate | 0.95 | fraction |", "| Order bias | -0.75 | fraction |",
+                     "| Wins | 9007199254740993 | count |", "| Python version | 3&#46;12&#46;3 |"):
+            self.assertIn(line, markdown)
+
+    def test_recorded_suppression_applies_to_private_and_unclassified_sources(self) -> None:
+        records = []
+        sources = ("synthetic_builtin", "synthetic_file", "synthetic_generated", "private", None)
+        for suffix, source in enumerate(sources, 6):
+            record = deepcopy(RECORDS[-1])
+            attempt = "run-" + f"{suffix:032x}"
+            record["manifest"].update(id=attempt, attempt_id=attempt, run_group_id=attempt, suite="tools-v2", source=source)
+            cell, = record["results"]
+            cell.update(id=attempt + "-aggregate", run_id=attempt, case_group_id="tools-aggregate", sample_count=2)
+            cell["metrics"] = {
+                "pass_rate": {"unit": "fraction", "value": 0.5, "uncertainty": None},
+                "tools_parallel_evaluated_count": {"unit": "count", "value": 2, "uncertainty": None},
+                "tools_parallel_passed_count": {"unit": "count", "value": 1, "uncertainty": None},
+                "tools_parallel_invalid_outputs": {"unit": "count", "value": 0, "uncertainty": None},
+                "tools_parallel_pass_rate": {"unit": "fraction", "value": 0.5, "uncertainty": None},
+            }
+            records.append(record)
+        self.populate(records)
+        self.cli()
+        with (self.runs / "results.csv").open(newline="", encoding="utf-8") as handle:
+            rows = {row["attempt_id"]: row for row in csv.DictReader(handle)}
+        for source, record in zip(sources, records, strict=True):
+            with self.subTest(source=source):
+                attempt = record["manifest"]["id"]
+                markdown = (self.runs / attempt / "report.md").read_text()
+                row = rows[attempt]
+                if source in ("private", None):
+                    self.assertIn("The privacy threshold suppressed this group.", markdown)
+                    self.assertNotIn("### Tool categories", markdown)
+                    self.assertEqual(row["reason"], "group_suppressed")
+                    self.assertEqual([row[key] for key in ("sample_count", "pass_rate", *privacy.TOOL_CATEGORY_UNITS)],
+                                     [""] * (2 + len(privacy.TOOL_CATEGORY_UNITS)))
+                else:
+                    self.assertIn("| Parallel | 2 | 1 | 0 | 0.5 |", markdown)
+                    self.assertNotIn("suppressed this group", markdown)
+                    self.assertEqual([row[key] for key in ("reason", "sample_count", "pass_rate", "tools_parallel_pass_rate")],
+                                     ["", "2", "0.5", "0.5"])
 
     def test_unknown_text_in_known_fields_and_suppressed_data_do_not_leak(self) -> None:
         records = deepcopy(RECORDS)

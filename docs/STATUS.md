@@ -555,6 +555,14 @@
 - `./check.sh` passed with 292 tests passing and 45 skips due to loopback and
   Bubblewrap restrictions. The in-memory endpoint tests passed.
 
+- Markdown report tables render numeric values directly and continue to escape
+  text cells. Reports use the manifest's case source to show stored aggregates
+  for synthetic runs even when a suppression marker is present. Private runs
+  and older records without a recognized source retain recorded suppression.
+  Regression tests cover small categories in partial built-in runs and private
+  suppression in Markdown and CSV. `./check.sh` passed with 295 tests passing
+  and 45 environment-dependent skips.
+
 ## Next
 
 - Compare strong local models on v2 to measure how well the new cases separate

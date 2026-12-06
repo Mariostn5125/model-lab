@@ -340,7 +340,7 @@ class SuiteEndpointCases:
         self.assertEqual(reader.fieldnames[-len(columns):], columns)
         self.assertEqual(csv_row['tools_multi_turn_pass_rate'], '0.5')
         self.assertEqual(csv_row['suite'], 'tools-v2')
-        self.assertIn('| Multi turn | 2 | 1 | 0 | 0&#46;5 |', (directory/'report.md').read_text())
+        self.assertIn('| Multi turn | 2 | 1 | 0 | 0.5 |', (directory/'report.md').read_text())
 
     def test_builtin_reasoning_command_has_twelve_passing_cases(self):
         self.cases = document('reasoning')
@@ -372,6 +372,24 @@ class MemorySuiteTests(SuiteEndpointCases, unittest.TestCase):
         self.addCleanup(transport.stop)
 
     open = endpoint_fixtures.MemorySpeedEndpointTests.open
+
+    def test_builtin_categories_are_reported_below_the_private_threshold(self):
+        self.cases = document('tools')
+        for row in self.cases['cases'][2:]:
+            self.modes[row['id']] = 'http_error'
+        code, result, directory = self.execute(builtin=True)
+        self.assertEqual(code, 3)
+        self.assertEqual(result.sample_count, 2)
+        manifest = json.loads((directory/'manifest.json').read_text())
+        self.assertEqual(manifest['source'], 'synthetic_builtin')
+        self.assertIsNone(manifest['min_count'])
+        self.assertTrue(privacy.TOOL_CATEGORY_UNITS.keys() <= result.metrics.keys())
+        with redirect_stdout(StringIO()):
+            self.assertEqual(main(['report', '--runs-dir', str(directory.parent)]), 0)
+        markdown = (directory/'report.md').read_text()
+        self.assertIn('| Simple | 2 | 2 | 0 | 1.0 |', markdown)
+        self.assertIn('| Multi turn | 0 | 0 | 0 | n/a |', markdown)
+        self.assertNotIn('suppressed this group', markdown)
 
     def test_interruption_writes_only_partial_aggregate(self):
         reply = self.reply

@@ -23,6 +23,7 @@ Scalar = str | int | float | bool | None
 Number = int | float
 _SUITES = ("speed", "tools", "reasoning", "coding", "writing")
 _SUITE_VERSIONS = (*(name + "-v1" for name in _SUITES), "tools-v2")
+_SYNTHETIC_SOURCES = ("synthetic_builtin", "synthetic_file", "synthetic_generated")
 _MANIFEST_NAMES = ("manifest.json", "results.json")
 _MAX_RECORD_BYTES = 16 * 1024**2
 _VERSION = r"b?[0-9]{1,12}(?:\.[0-9]{1,12}){0,3}"
@@ -206,7 +207,7 @@ def _configuration(manifest: dict[str, object]) -> dict[str, Scalar]:
         "engine_fork_id": privacy.pattern(build.get("fork_id"), r"[A-Za-z0-9_-]{1,64}@[a-f0-9]{7,64}"),
         "profile_id": _profile_id(manifest.get("profile_id")),
         **{key: privacy.digest(manifest.get(key)) for key in _DIGEST_FIELDS},
-        "source": privacy.choice(manifest.get("source"), ("synthetic_builtin", "synthetic_file", "synthetic_generated", "private")),
+        "source": privacy.choice(manifest.get("source"), (*_SYNTHETIC_SOURCES, "private")),
         "prompt_cache": privacy.choice(manifest.get("prompt_cache"), (*privacy.CACHE_POLICIES, "uncontrolled_may_reuse_prefix")),
         "key_cache_type": privacy.choice(runtime.get("key_cache_type"), _CACHE_TYPES),
         "value_cache_type": privacy.choice(runtime.get("value_cache_type"), _CACHE_TYPES),
@@ -324,7 +325,7 @@ def _error_counts(value: object) -> dict[str, int]:
     return {key: count for key in sorted(privacy.SPEED_ERRORS) if (count := _integer(values.get(key)))}
 
 
-def _cell(value: object, attempt: str, suite: str, suite_version: str) -> Cell:
+def _cell(value: object, attempt: str, suite: str, suite_version: str, *, synthetic: bool) -> Cell:
     row = _mapping(value)
     status = privacy.choice(row.get("status"), tuple(item.value for item in ResultStatus))
     if type(row.get("schema_version")) is not int or row["schema_version"] != 1 or row.get("run_id") != attempt or status is None:
@@ -345,6 +346,8 @@ def _cell(value: object, attempt: str, suite: str, suite_version: str) -> Cell:
         group = suite + "-aggregate"
         input_tokens = None
     reason = _reason(row.get("reason_code"))
+    if synthetic and reason == "group_suppressed":
+        reason = None
     hidden = status in ("unsupported", "failed") or reason == "group_suppressed"
     units = _SPEED_UNITS if suite == "speed" else _SUITE_UNITS[suite]
     if suite_version == "tools-v2":
@@ -396,11 +399,12 @@ def _load_attempt(directory: Path) -> Attempt | None:
             or lineage is None or suite_version is None or status is None or not isinstance(raw_cells, list)):
         raise ReportError(f"Invalid manifest or results for {attempt}.")
     suite = suite_version.rsplit("-", 1)[0]
-    cells = tuple(sorted((_cell(row, attempt, suite, suite_version) for row in raw_cells),
+    configuration = _configuration(manifest)
+    synthetic = configuration["source"] in _SYNTHETIC_SOURCES
+    cells = tuple(sorted((_cell(row, attempt, suite, suite_version, synthetic=synthetic) for row in raw_cells),
                          key=lambda cell: (cell.input_tokens or 0, privacy.MODES.index(cell.mtp) if cell.mtp else -1, cell.group)))
     if len({cell.group for cell in cells}) != len(cells):
         raise ReportError(f"Duplicate aggregate group for {attempt}.")
-    configuration = _configuration(manifest)
     limitations = []
     if configuration["reproducibility"] is not None:
         limitations.append("Runtime reproducibility is partial.")
@@ -425,7 +429,7 @@ def _markdown(value: Scalar) -> str:
         return "n/a"
     if type(value) is bool:
         return "true" if value else "false"
-    return privacy.markdown_cell(value)
+    return privacy.markdown_cell(value) if isinstance(value, str) else str(value)
 
 
 def _table(lines: list[str], headings: tuple[str, ...], rows: Iterable[Iterable[Scalar]]) -> None:
