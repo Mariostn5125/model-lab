@@ -316,11 +316,15 @@ def _speed(args: argparse.Namespace) -> int:
     print(f"Prompt cache policy: {prompt_cache_policy(adapter)}.")
     for cell in run.results:
         options = cell.settings.engine_options
-        details = f"; input verification={options['input_length_verification']}"
+        details = f"; requested input tokens={options['input_tokens_requested']}; input verification={options['input_length_verification']}"
         if (count := cell.metrics["input_tokens"].value) is not None:
             details += f"; measured input tokens={count}"
         if (count := options.get("calibration_input_tokens")) is not None:
             details += f"; calibration input tokens={count}"
+        if (count := cell.metrics["prefill_tokens"].value) is not None:
+            details += f"; processed prompt tokens={count}"
+        if (count := options.get("min_rejected_processed_tokens")) is not None:
+            details += f"; min rejected processed tokens={count}"
         print(f"{cell.case_group_id}: {cell.status.value}; samples={cell.sample_count}; reason={cell.reason_code or 'none'}{details}")
     return 0 if run.status == "complete" else 3
 

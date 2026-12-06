@@ -254,7 +254,7 @@ class RunJournal:
             "prompt_cache": prompt_cache_policy(adapter, distinct_prompts=speed is not None),
         }
         if speed is not None:
-            self.manifest.update(generator=GENERATOR_VERSION, prompt_variation="distinct_leading_words_per_cell_and_sample",
+            self.manifest.update(generator=GENERATOR_VERSION, prompt_variation="distinct_leading_nonce_per_run_and_sample",
                                  concurrency=1, output_length="max_tokens_cap_exact_usage_checked_when_available")
         else:
             self.manifest.update(normalization_contract=f"per-case-v{suite_version}", min_count=min_count)

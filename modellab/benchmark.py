@@ -8,6 +8,7 @@ Spread is max minus min; nanosecond/count medians round half up to integers.
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from hashlib import sha256
 from http.client import HTTPException
 import json
 import random
@@ -31,7 +32,10 @@ DEFAULT_CONTEXTS = (8192, 65536, 262144)
 DEFAULT_TEMPLATE_MARGIN = 512
 MAX_CALIBRATION_REQUESTS = 3
 MAX_PROMPT_WORDS = 1400000
-GENERATOR_VERSION = "synthetic-words-v2-distinct-prefix"
+GENERATOR_VERSION = "synthetic-words-v3-leading-nonce"
+GENERATOR_VERSIONS = (GENERATOR_VERSION, "synthetic-words-v2-distinct-prefix")
+PREFIX_CACHE_REUSE = "prefix_cache_reuse_detected"
+_NONCE_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
 
 
 def prompt_cache_policy(adapter: EngineAdapter, *, distinct_prompts: bool = True) -> str:
@@ -92,25 +96,26 @@ class SyntheticPrompt:
     reason: str
 
 
-def _prompt_words(count: int, seed: int, sample_index: int) -> list[str]:
+def _prompt_words(count: int, seed: int, sample_index: int, run_id: str) -> list[str]:
     if type(sample_index) is not int or sample_index < 0:
         raise ValueError("sample index must be nonnegative")
-    # A unique leading word changes before the body, even for one-word prompts.
-    # Little-endian letters vary immediately across adjacent samples. No claim
-    # is made that the server's common chat-template prefix cannot be cached.
-    number, letters = sample_index, []
-    while True:
-        letters.append(chr(ord("a") + number % 26))
-        number = number // 26 - 1
-        if number < 0:
-            break
+    # Mix the run into the first word so repeated runs vary there too. XOR
+    # preserves unique sample indices. Put the low digits first so consecutive
+    # samples differ immediately, before any of the shared word vocabulary.
+    salt = int.from_bytes(sha256(run_id.encode("utf-8")).digest()[:5])
+    number = sample_index ^ salt
+    nonce = []
+    for _ in range(max(8, (number.bit_length() + 4) // 5)):
+        number, digit = divmod(number, 32)
+        nonce.append(_NONCE_ALPHABET[digit])
     rng = random.Random((seed << 32) + sample_index)
-    words = [rng.choice(("red", "blue", "green", "gold")) for _ in range(count)]
-    words[0] = "".join(letters)
+    words = ["".join(nonce)]
+    words.extend(rng.choice(("red", "blue", "green", "gold")) for _ in range(count - 1))
     return words
 
 
-def synthetic_prompt(target: int, seed: int, tokenizer: Tokenizer | None, *, sample_index: int = 0) -> SyntheticPrompt:
+def synthetic_prompt(target: int, seed: int, tokenizer: Tokenizer | None, *, sample_index: int = 0,
+                     run_id: str = "") -> SyntheticPrompt:
     """Search bounded word prefixes and verify equality, never infer token counts.
 
     Search assumes approximately monotonic prefix counts only to find candidates.
@@ -119,7 +124,7 @@ def synthetic_prompt(target: int, seed: int, tokenizer: Tokenizer | None, *, sam
     """
     if type(target) is not int or not 1 <= target <= 1048576:
         raise ValueError("invalid synthetic input length")
-    words = _prompt_words(target if tokenizer is None else min(target * 2 + 64, MAX_PROMPT_WORDS), seed, sample_index)
+    words = _prompt_words(target if tokenizer is None else min(target * 2 + 64, MAX_PROMPT_WORDS), seed, sample_index, run_id)
     candidate = " ".join(words[:target])
     if tokenizer is None:
         return SyntheticPrompt(candidate, False, "tokenizer_unavailable")
@@ -322,7 +327,7 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
         if response.ok:
             if observed is not None and observed > input_capacity:
                 error = "observed_input_exceeds_context_reserve"
-            elif exact and observed is not None and observed != input_tokens:
+            elif exact and response.counts.input_tokens not in (input_tokens, None):
                 error = "input_length_mismatch"
             if response.counts.output_tokens is not None and response.counts.output_tokens != config.output_tokens:
                 error = "output_length_mismatch"
@@ -331,9 +336,10 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
     stride = config.warmups + config.repeats
     cell_index = config.contexts.index(input_tokens) * len(config.mtp_modes) + config.mtp_modes.index(mtp_mode)
     sample_base = cell_index * stride
-    first = synthetic_prompt(input_tokens, config.seed, tokenizer, sample_index=sample_base)
+    first = synthetic_prompt(input_tokens, config.seed, tokenizer, sample_index=sample_base, run_id=run_id)
     needs_calibration = first.reason in ("tokenizer_unavailable", "tokenizer_failed", "tokenizer_invalid")
     words = input_tokens
+    calibrated_input_tokens = min_rejected_processed_tokens = None
     length_unreached = False
     if needs_calibration:
         # Extra calibration prompts use indices beyond the regular matrix.
@@ -341,7 +347,7 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
         observations: list[tuple[int, int]] = []
         for index in range(MAX_CALIBRATION_REQUESTS):
             sample_index = (sample_base if index < config.warmups else extra_base) + index
-            text = " ".join(_prompt_words(words, config.seed, sample_index))
+            text = " ".join(_prompt_words(words, config.seed, sample_index, run_id))
             response, _ = generate(text, measured=False, calibrating=True)
             warmup_attempts += 1
             calibration_requests += 1
@@ -358,9 +364,9 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
             words = _rescale_prompt(observations, input_tokens)
         length_unreached = True
         if observations:
-            words, achieved = min(observations, key=lambda pair: abs(pair[1] - input_tokens))
-            options["calibration_input_tokens"] = str(achieved)
-            length_unreached = not _within_input_tolerance(achieved, input_tokens)
+            words, calibrated_input_tokens = min(observations, key=lambda pair: abs(pair[1] - input_tokens))
+            options["calibration_input_tokens"] = str(calibrated_input_tokens)
+            length_unreached = not _within_input_tolerance(calibrated_input_tokens, input_tokens)
         if not length_unreached:
             options["input_length_verification"] = "server_count_calibrated"
 
@@ -371,9 +377,10 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
         sample_index = sample_base + index
         exact = False
         if needs_calibration:
-            text = " ".join(_prompt_words(words, config.seed, sample_index))
+            text = " ".join(_prompt_words(words, config.seed, sample_index, run_id))
         else:
-            prompt = first if index == 0 else synthetic_prompt(input_tokens, config.seed, tokenizer, sample_index=sample_index)
+            prompt = first if index == 0 else synthetic_prompt(input_tokens, config.seed, tokenizer, sample_index=sample_index,
+                                                               run_id=run_id)
             text, exact = prompt.text, prompt.verified
             tokenizer_verified = tokenizer_verified and exact
             options["input_length_verification"] = "tokenizer" if tokenizer_verified else "unverified"
@@ -385,7 +392,19 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
             warmup_failures += error is not None
             continue
         attempted += 1
-        if needs_calibration and observed is not None and not _within_input_tolerance(observed, input_tokens):
+        # Usage can include the entire prompt even when the prefill phase served
+        # most of it from cache. Check the processed count independently.
+        processed = response.timings.prefill_tokens if response.ok else None
+        reference = input_tokens if exact else calibrated_input_tokens
+        reported_length = response.counts.input_tokens if response.ok else None
+        if reported_length is None and processed is not None and (reference is None or processed >= reference):
+            reported_length = processed
+        if processed is not None and reference is not None and processed * 100 < reference * 98:
+            error = PREFIX_CACHE_REUSE
+            if min_rejected_processed_tokens is None or processed < min_rejected_processed_tokens:
+                min_rejected_processed_tokens = processed
+                options["min_rejected_processed_tokens"] = str(processed)
+        elif needs_calibration and reported_length is not None and not _within_input_tolerance(reported_length, input_tokens):
             length_unreached = True
             options["input_length_verification"] = "unverified"
         if error is not None:
@@ -414,6 +433,8 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
                     samples[name].append(value)
         if progress is not None:
             progress(result(ResultStatus.PARTIAL, "measurement_in_progress"))
+    if PREFIX_CACHE_REUSE in errors:
+        return result(ResultStatus.PARTIAL, PREFIX_CACHE_REUSE)
     if length_unreached:
         return result(ResultStatus.PARTIAL, "input_length_unreached")
     status = ResultStatus.FAILED if not successes else ResultStatus.PARTIAL if failures or warmup_failures else ResultStatus.COMPLETE

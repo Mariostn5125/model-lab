@@ -15,7 +15,7 @@ from typing import BinaryIO, Literal, TextIO
 from uuid import uuid4
 from urllib.parse import urlsplit
 
-from modellab.benchmark import GENERATOR_VERSION, METRICS
+from modellab.benchmark import GENERATOR_VERSIONS, METRICS, PREFIX_CACHE_REUSE
 from modellab.domain import ExperimentSettings, Metric, Result, ResultStatus
 from modellab.engines import ErrorCode, Feature, Support
 
@@ -39,7 +39,7 @@ TOOL_CATEGORY_UNITS = {
 }
 RUN_CODES = {"interrupted", "runner_error", "incomplete_suite", "incomplete_matrix"}
 SPEED_ERRORS = {code.value for code in ErrorCode} | {
-    "observed_input_exceeds_context_reserve", "input_length_mismatch", "output_length_mismatch",
+    "observed_input_exceeds_context_reserve", "input_length_mismatch", "output_length_mismatch", PREFIX_CACHE_REUSE,
 }
 RESULT_CODES = RUN_CODES | SPEED_ERRORS | {
     "group_suppressed", "context_limit_exceeded_with_output_reserve", "preflight_error",
@@ -223,7 +223,7 @@ def public_capabilities(capabilities: object) -> dict[str, str]:
 
 _SPEED_NUMBERS = ("input_tokens_requested", "seed", "model_context_limit", "warmups", "repeats",
                   "measured_attempts", "failure_count", "warmup_attempts", "warmup_failure_count",
-                  "calibration_requests", "calibration_input_tokens")
+                  "calibration_requests", "calibration_input_tokens", "min_rejected_processed_tokens")
 _OPTION_VALUES = {
     "mtp_mode": MODES,
     "input_length_verification": ("not_checked", "verified_chat", "content_only", "tokenizer_failed",
@@ -233,7 +233,7 @@ _OPTION_VALUES = {
     "prompt_cache": CACHE_POLICIES,
     "generation_seed": ("requested_server_compliance_unverified", "adapter_uncontrolled"),
     "temperature": ("0",),
-    "generator": (GENERATOR_VERSION,),
+    "generator": GENERATOR_VERSIONS,
     "context_limit_source": ("caller_asserted",),
     "cache_types": ("uncontrolled_schema_placeholders",),
     "stream": ("true", "false"),

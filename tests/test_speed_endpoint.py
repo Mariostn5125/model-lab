@@ -1,9 +1,11 @@
 """Speed CLI/transport checks with synthetic in-memory and loopback endpoints."""
 
 from contextlib import redirect_stderr, redirect_stdout
+import csv
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
+from itertools import takewhile
 import json
 import os
 from pathlib import Path
@@ -23,6 +25,21 @@ from tests.test_benchmark import FakeClock, ROOT
 from tests.test_engines import MemoryResponse, sse
 
 
+class SharedPrefixCache:
+    """The mock server caches any shared token prefix and ignores cache_prompt."""
+
+    def __init__(self) -> None:
+        self.prompts: list[list[str]] = []
+        self.reused: list[int] = []
+
+    def process(self, tokens: list[str], total: int) -> int:
+        reused = max((sum(1 for _ in takewhile(lambda pair: pair[0] == pair[1], zip(tokens, previous)))
+                      for previous in self.prompts), default=0)
+        self.prompts.append(tokens)
+        self.reused.append(reused)
+        return max(0, total - reused)
+
+
 class SpeedEndpointCases:
     def fixtures(self):
         self.directory = tempfile.TemporaryDirectory(dir=ROOT)
@@ -37,7 +54,9 @@ class SpeedEndpointCases:
         self.stream_counts = True
         self.timings = True
         self.prompt_count = lambda words: words + 1
+        self.processed_prompt_count = lambda text, size: size
         self.prefill_milliseconds = lambda: 2000
+        self.engine_style = "openai"
         self.config = SpeedConfig(300000, contexts=(8,), mtp_modes=("uncontrolled",), output_tokens=4, warmups=1, repeats=2)
 
     def reply(self, route, body):
@@ -53,12 +72,14 @@ class SpeedEndpointCases:
             self.generations += 1
             if self.generations == self.fail_generation:
                 return 500, content_type, b"synthetic-private-canary http://example.com"
-            size = self.prompt_count(len(body["messages"][0]["content"].split()))
+            text = body["messages"][0]["content"]
+            size = self.prompt_count(len(text.split()))
             metadata = {}
             if self.usage and (self.stream_counts or not body["stream"]):
                 metadata["usage"] = {"prompt_tokens": size, "completion_tokens": 4, "total_tokens": size + 4}
             if self.timings and (self.stream_counts or not body["stream"]):
-                metadata["timings"] = {"prompt_n": size, "prompt_ms": self.prefill_milliseconds(),
+                metadata["timings"] = {"prompt_n": self.processed_prompt_count(text, size),
+                                       "prompt_ms": self.prefill_milliseconds(),
                                        "predicted_n": 4, "predicted_ms": 1000}
             if body["stream"]:
                 chunks = [
@@ -74,7 +95,7 @@ class SpeedEndpointCases:
         return status, content_type, json.dumps(value).encode()
 
     def client(self):
-        client = SpeedEndpoint(self.base_url, "", seed=self.config.seed,
+        client = SpeedEndpoint(self.base_url, "", seed=self.config.seed, engine_style=self.engine_style,
                                capabilities=replace(DEFAULT_CAPABILITIES, usage_counts=Support.SUPPORTED),
                                max_request_bytes=8 * 1024 * 1024)
         self.addCleanup(client.close)
@@ -189,6 +210,88 @@ class MemorySpeedEndpointTests(SpeedEndpointCases, unittest.TestCase):
         if status != 200:
             raise HTTPError(request.full_url, status, "synthetic error", {}, MemoryResponse(payload, status, content_type))
         return MemoryResponse(payload, status, content_type)
+
+    def test_rescaled_prompts_keep_unique_leading_nonces_on_a_caching_server(self):
+        self.engine_style = "llamacpp"
+        self.tokenizer_available = self.template_available = False
+        self.prompt_count = lambda words: words * 7 // 8 + 2
+        cache = SharedPrefixCache()
+        self.processed_prompt_count = lambda text, size: cache.process(text.split(), size)
+        run = self.execute(replace(self.config, contexts=(16384,), warmups=3))
+        cell, = run.results
+        self.assertEqual(cell.status, ResultStatus.COMPLETE)
+        self.assertEqual(cell.settings.engine_options["calibration_requests"], "2")
+        self.assertEqual(cell.settings.engine_options["warmup_attempts"], "3")
+        self.assertEqual(cache.reused, [0] * 5)
+        requests = [body for route, body in self.calls if route == "/v1/chat/completions"]
+        self.assertTrue(all(body["cache_prompt"] is False for body in requests))
+        texts = [body["messages"][0]["content"] for body in requests]
+        self.assertTrue(all(len(text.split(" ", 1)[0]) == 8 for text in texts))
+        self.assertEqual(len({text[:4] for text in texts}), 5)
+        self.assertNotEqual(len(cache.prompts[0]), len(cache.prompts[1]))
+        self.assertEqual(cell.metrics["prefill_tokens"].value, cell.metrics["input_tokens"].value)
+
+    def test_cache_hit_is_rejected_even_when_usage_reports_the_full_prompt(self):
+        self.engine_style = "llamacpp"
+        self.tokenizer_available = self.template_available = False
+        self.prompt_count = lambda words: words
+        self.prefill_milliseconds = lambda: 1 if self.generations == 2 else 2000
+        cache = SharedPrefixCache()
+
+        def processed_count(text: str, size: int) -> int:
+            tokens = text.split()
+            if self.generations <= 2:
+                # Simulate a server-level collision between calibration and one repeat.
+                tokens[:512] = ["shared"] * 512
+            return cache.process(tokens, size)
+
+        self.processed_prompt_count = processed_count
+        run = self.execute(replace(self.config, contexts=(1024,)))
+        cell, = run.results
+        options = cell.settings.engine_options
+        self.assertEqual(cache.reused, [0, 512, 0])
+        self.assertEqual(cell.status, ResultStatus.PARTIAL)
+        self.assertEqual(cell.reason_code, "prefix_cache_reuse_detected")
+        self.assertEqual(cell.sample_count, 1)
+        self.assertEqual(json.loads(options["error_counts"]), {"prefix_cache_reuse_detected": 1})
+        self.assertEqual(options["input_length_verification"], "server_count_calibrated")
+        self.assertEqual(options["min_rejected_processed_tokens"], "512")
+        self.assertEqual(cell.metrics["prefill_tokens"].value, 1024)
+        self.assertEqual(cell.metrics["prefill_ns"].value, 2_000_000_000)
+        self.assertEqual(cell.metrics["prefill_tokens_per_second"].value, 512)
+        self.assertEqual(cell.metrics["end_to_end_ns_samples"].value, 1)
+        with redirect_stdout(StringIO()):
+            self.assertEqual(main(["report", "--runs-dir", str(self.root)]), 0)
+        markdown = (run.directory / "report.md").read_text()
+        self.assertIn("| 1024 | 1024 | 1024 | 512 | uncontrolled | partial | 1 |", markdown)
+        self.assertIn("prefix_cache_reuse_detected", markdown)
+        with (self.root / "results.csv").open(newline="", encoding="utf-8") as handle:
+            row, = csv.DictReader(handle)
+        self.assertEqual([row[key] for key in ("input_tokens_requested", "calibration_input_tokens", "prefill_tokens",
+                                               "min_rejected_processed_tokens")], ["1024", "1024", "1024", "512"])
+
+    def test_verified_input_accepts_exactly_98_percent_and_rejects_smaller_counts(self):
+        self.usage = False
+        self.processed_prompt_count = lambda text, size: 980 if self.generations == 1 else 979
+        run = self.execute(replace(self.config, contexts=(1000,), warmups=0))
+        cell, = run.results
+        self.assertEqual(cell.settings.engine_options["input_length_verification"], "tokenizer")
+        self.assertEqual(cell.sample_count, 1)
+        self.assertEqual(cell.status, ResultStatus.PARTIAL)
+        self.assertEqual(cell.reason_code, "prefix_cache_reuse_detected")
+        self.assertEqual(cell.metrics["prefill_tokens"].value, 980)
+        self.assertEqual(cell.settings.engine_options["min_rejected_processed_tokens"], "979")
+
+    def test_cell_is_partial_when_every_measured_sample_is_rejected(self):
+        self.processed_prompt_count = lambda text, size: 0
+        run = self.execute(replace(self.config, contexts=(1000,), warmups=0))
+        cell, = run.results
+        self.assertEqual(cell.status, ResultStatus.PARTIAL)
+        self.assertEqual(cell.reason_code, "prefix_cache_reuse_detected")
+        self.assertEqual(cell.sample_count, 0)
+        self.assertIsNone(cell.metrics["prefill_tokens"].value)
+        self.assertEqual(cell.metrics["prefill_tokens_samples"].value, 0)
+        self.assertEqual(cell.settings.engine_options["min_rejected_processed_tokens"], "0")
 
     def test_long_context_calibrates_in_three_warmups_without_polluting_measurements(self):
         self.tokenizer_available = self.template_available = False

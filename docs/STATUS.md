@@ -575,6 +575,18 @@
   for selecting the highest target. `./check.sh` passed with 301 tests passing
   and 45 environment-dependent skips.
 
+- Speed prompt generator v3 starts user content with an eight-character nonce
+  derived from the run ID and sample index. Calibration, warmup, and measured
+  prompts use separate indices and retain their nonce when resized.
+- When the server supplies processed prompt counts, a sample below 98% of
+  its calibrated or tokenizer-verified input length is excluded with
+  `prefix_cache_reuse_detected`. The cell is partial even if every repeat is
+  excluded. CLI, Markdown, and CSV show requested and calibrated input counts,
+  the processed-token median for accepted samples, and the minimum processed
+  count among rejected cache-hit samples. A synthetic prefix cache that ignores
+  `cache_prompt` verifies nonce coverage, rejection, and aggregate exclusion.
+  `./check.sh` passed with 305 tests passing and 45 environment-dependent skips.
+
 ## Next
 
 - Compare strong local models on v2 to measure how well the new cases separate

@@ -11,7 +11,7 @@ import re
 from uuid import uuid4
 
 from modellab import privacy
-from modellab.benchmark import GENERATOR_VERSION, METRICS
+from modellab.benchmark import GENERATOR_VERSIONS, METRICS
 from modellab.domain import CacheType, ResultStatus, RunStatus, _object
 from modellab.engines import Feature, Support
 from modellab.engines.llama_cpp import LaunchCode
@@ -53,6 +53,7 @@ CSV_FIELDS = (
     "prompt_cache", "key_cache_type", "value_cache_type", "kv_cache_dtype", "judge_mode", "judge_sha256",
     "baseline_sha256", "sample_count", "measured_attempts", "warmup_failure_count", *_SPEED_CSV_FIELDS,
     "end_to_end_ns", "time_to_first_output_ns", "stream_duration_ns", *_SUITE_CSV_FIELDS, *privacy.TOOL_CATEGORY_UNITS,
+    "calibration_input_tokens", "prefill_tokens", "min_rejected_processed_tokens",
 )
 _LIFECYCLE_CODES = tuple(set(privacy.RUN_CODES) | {"isolation_unavailable"})
 _REPRODUCIBILITY_CODES = (
@@ -125,6 +126,8 @@ class Cell:
     samples: int | None
     context: int | None
     input_tokens: int | None
+    calibration_input_tokens: int | None
+    min_rejected_processed_tokens: int | None
     output_tokens: int | None
     concurrency: int | None
     mtp: str | None
@@ -215,7 +218,7 @@ def _configuration(manifest: dict[str, object]) -> dict[str, Scalar]:
         "python_version": privacy.pattern(manifest.get("python_version"), _VERSION),
         "package_git_revision": privacy.pattern(manifest.get("package_git_revision"), r"(?:[a-f0-9]{40}|[a-f0-9]{64})"),
         "dirty_source_sha256": privacy.digest(manifest.get("dirty_source_sha256")),
-        "generator": privacy.choice(manifest.get("generator"), (GENERATOR_VERSION,)),
+        "generator": privacy.choice(manifest.get("generator"), GENERATOR_VERSIONS),
         "reproducibility": privacy.choice(manifest.get("reproducibility"), _REPRODUCIBILITY_CODES),
         "seeded_execution": privacy.choice(manifest.get("seeded_execution"), ("server_and_hardware_determinism_unverified",)),
         "private_endpoint": privacy.choice(caps.get("private_endpoint"), ("loopback", "private_network")),
@@ -361,7 +364,9 @@ def _cell(value: object, attempt: str, suite: str, suite_version: str, *, synthe
     return Cell(
         group, status, reason, None if hidden else _integer(row.get("sample_count")),
         None if options.get("context_tokens") == "unmeasured_schema_placeholder" else _integer(settings.get("context_tokens")),
-        input_tokens, _integer(settings.get("output_tokens")), _integer(settings.get("concurrency")), mtp,
+        input_tokens, _count_option(options.get("calibration_input_tokens")) if speed_diagnostics else None,
+        _count_option(options.get("min_rejected_processed_tokens")) if speed_diagnostics else None,
+        _integer(settings.get("output_tokens")), _integer(settings.get("concurrency")), mtp,
         privacy.choice(options.get("prompt_cache"), privacy.CACHE_POLICIES),
         None if cache_placeholder else privacy.choice(settings.get("key_cache_type"), _CACHE_TYPES),
         None if cache_placeholder else privacy.choice(settings.get("value_cache_type"), _CACHE_TYPES),
@@ -466,9 +471,11 @@ def _phase_notes(cell: Cell) -> str | None:
 
 def _speed_report(lines: list[str], cells: tuple[Cell, ...]) -> None:
     lines.extend(["## Speed matrix", "", "Throughput uses the median in tokens per second. Spread is max minus min.", ""])
-    _table(lines, ("Input tokens", "MTP", "Status", "Samples", "Prefill tok/s", "Spread", "Prefill n",
+    _table(lines, ("Requested input tokens", "Calibrated input tokens", "Processed prompt tokens", "Min rejected processed tokens",
+                   "MTP", "Status", "Samples", "Prefill tok/s", "Spread", "Prefill n",
                    "Decode tok/s", "Spread", "Decode n", "Reason"),
-           ((cell.input_tokens, cell.mtp, cell.status, cell.samples, *_rate_values(cell, _RATE_NAMES[0]),
+           ((cell.input_tokens, cell.calibration_input_tokens, _metric_value(cell, "prefill_tokens"),
+             cell.min_rejected_processed_tokens, cell.mtp, cell.status, cell.samples, *_rate_values(cell, _RATE_NAMES[0]),
              *_rate_values(cell, _RATE_NAMES[1]), _phase_notes(cell)) for cell in cells))
     if any(_metric_value(cell, metric) is not None for cell in cells
            for metric in (_RATE_NAMES[2], "end_to_end_ns", "time_to_first_output_ns", "stream_duration_ns")):
@@ -569,7 +576,9 @@ def _csv_row(run: Attempt, cell: Cell | None) -> dict[str, Scalar]:
     if cell is None:
         return values
     values.update(group=cell.group, status=cell.status, reason=cell.reason or run.reason, sample_count=cell.samples,
-                  context_tokens=cell.context, input_tokens_requested=cell.input_tokens, mtp_mode=cell.mtp)
+                  context_tokens=cell.context, input_tokens_requested=cell.input_tokens, mtp_mode=cell.mtp,
+                  calibration_input_tokens=cell.calibration_input_tokens,
+                  min_rejected_processed_tokens=cell.min_rejected_processed_tokens)
     overrides = {"output_tokens": cell.output_tokens, "concurrency": cell.concurrency, "prompt_cache": cell.prompt_cache,
                  "key_cache_type": cell.key_cache, "value_cache_type": cell.value_cache, "judge_mode": cell.judge_mode}
     values.update({key: value for key, value in overrides.items() if value is not None})

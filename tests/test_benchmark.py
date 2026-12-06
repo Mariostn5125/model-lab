@@ -181,7 +181,10 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(len(set(sent)), 3)
         self.assertEqual(len({value.split()[0] for value in sent}), 3)
         self.assertTrue(all(tokens(value) == 8 for value in sent))
-        self.assertEqual(sent, [synthetic_prompt(8, self.config.seed, tokens, sample_index=i).text for i in range(3)])
+        self.assertEqual(sent, [synthetic_prompt(8, self.config.seed, tokens, sample_index=i, run_id="synthetic-run").text
+                                for i in range(3)])
+        other = synthetic_prompt(8, self.config.seed, tokens, run_id="synthetic-other-run").text
+        self.assertNotEqual(sent[0].split()[0], other.split()[0])
 
     def test_partial_failures_and_output_length_mismatch(self):
         self.adapter.responses = [sample(), sample(), GenerationResponse(error=ErrorCode.TIMEOUT)]

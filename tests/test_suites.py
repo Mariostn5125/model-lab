@@ -337,7 +337,7 @@ class SuiteEndpointCases:
         reader = csv.DictReader(StringIO((directory.parent/'results.csv').read_text()))
         csv_row, = reader
         columns = list(privacy.TOOL_CATEGORY_UNITS)
-        self.assertEqual(reader.fieldnames[-len(columns):], columns)
+        self.assertEqual([name for name in reader.fieldnames if name in privacy.TOOL_CATEGORY_UNITS], columns)
         self.assertEqual(csv_row['tools_multi_turn_pass_rate'], '0.5')
         self.assertEqual(csv_row['suite'], 'tools-v2')
         self.assertIn('| Multi turn | 2 | 1 | 0 | 0.5 |', (directory/'report.md').read_text())
