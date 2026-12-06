@@ -88,6 +88,39 @@ RP sets contain 5, 12, and all 15 cases, with long histories in the big set.
 keeps public transcripts in `results/<attempt>/transcripts/`, separate from
 aggregate reports under `runs/`.
 
+## Settings sweeps
+
+```sh
+./bin/modellab tune --model-id demo-model --set tools:small \
+  --param temperature=0,0.3 --param top_p=0.85,1 --repeats 2 --save-best quick
+```
+
+Use repeated `--param` flags or a workspace JSON file passed to `--grid`, such
+as `{"temperature":[0,0.3],"engine_options":{"typical_p":[0.9,1]}}`. The default
+grid cap is 24 combinations. `--search random --samples N --seed S` selects a
+reproducible subset within that cap. The seed controls selection only. `tune`
+sends supported per-request sampler and extra options to the registered
+endpoint. Sweeping startup settings such as context size, KV type, batch size,
+and MTP requires a managed engine and is outside this command's scope.
+
+Quality is the tools pass rate or the share of RP cases passing every
+applicable check. With `--judge-model-id` on RP, quality averages that pass
+rate and the mean rubric score scaled from 1–5 to 0–1. Speed averages the
+available candidate timing ratios. Each repeat's mean decode tokens per second
+is divided by the highest repeat mean, and the lowest mean case latency is
+divided by that repeat's mean latency. A ratio is used only when every eligible
+repeat supplies it. The default `--weights quality=0.8,speed=0.2` combines these
+scores. The table shows the mean combined score and its spread across repeats
+(maximum minus minimum), with ties broken by quality then speed. Rows without
+enough data to score remain unranked.
+
+Each sweep prints its table, writes JSON to the model's library history, and
+stores an aggregate report under `results/<run-id>/`. `--save-best` saves the
+winning settings as a preset. Replacing an existing preset requires
+`--overwrite`. Interrupting keeps completed combinations in a partial summary.
+Registered private sets keep the minimum-count rule and require a permitted
+candidate endpoint, plus a permitted judge for RP. Tuning records no transcripts.
+
 ## Roleplay evaluation
 
 `run rp` accepts the same model settings as other suites. Add `--size small`

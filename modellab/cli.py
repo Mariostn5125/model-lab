@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 
 from modellab import privacy
-from modellab import library, library_cli
+from modellab import library, library_cli, tune
 from modellab.cache import MetadataCache, ScoutError
 from modellab.scout import DEFAULT_ENGINE_REPOS, GITHUB_BASE, HF_BASE, scout
 from modellab.benchmark import DEFAULT_CONTEXTS, DEFAULT_TEMPLATE_MARGIN, SpeedConfig, SpeedEndpoint, prompt_cache_policy, run_speed
@@ -750,6 +750,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ("report", "Write run reports and a results table."),
         ("registry", "Manage an external registry of model configurations."),
         ("tests", "Manage and run per-model test sets."),
+        ("tune", "Sweep per-request sampler settings and rank the results."),
     ):
         command = commands.add_parser(name, help=description, description=description)
         if name == "fit":
@@ -762,6 +763,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             library_cli.registry_arguments(command)
         elif name == "tests":
             _tests_arguments(command)
+        elif name == "tune":
+            tune.arguments(command)
         elif name == "report":
             command.add_argument("--runs-dir", type=Path, required=True, help="Directory holding stored run attempts.")
             command.add_argument("--run", metavar="ID", help="Render Markdown only for this attempt.")
@@ -824,6 +827,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             _print_fit(report)
         return {Decision.FITS: 0, Decision.DOES_NOT_FIT: 1, Decision.INCOMPLETE: 3}[report.decision]
+    if args.command == "tune":
+        try:
+            return tune.command(args)
+        except (library.LibraryPathError, tune.TuneError) as error:
+            parser.error(str(error))
+        except KeyboardInterrupt:
+            print("Operation interrupted.")
+            return 3
+        except (OSError, ValueError, RecursionError):
+            parser.error("invalid sweep, library record, private endpoint or output directory")
     if args.command in ("registry", "tests"):
         try:
             return library_cli.registry_command(args) if args.command == "registry" else _tests(args)

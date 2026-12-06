@@ -8,6 +8,7 @@ import re
 from statistics import mean
 
 from modellab import privacy
+from modellab.benchmark import CaseTimings
 from modellab.domain import CacheType, ExperimentSettings, HardwareProfile, Metric, Result, ResultStatus
 from modellab.engines import EngineAdapter, GenerationRequest, Message
 from modellab.engines.openai import OpenAIAdapter
@@ -237,13 +238,17 @@ def parse_judge(reply: str) -> JudgeVerdict | None:
 
 
 def generate(adapter: EngineAdapter, model: str, history: tuple[Message, ...], *, output_tokens: int,
-             sampling: Sampling | None = None) -> str | None:
+             sampling: Sampling | None = None, timings: CaseTimings | None = None) -> str | None:
     request = GenerationRequest(model=model, messages=history, max_tokens=output_tokens, sampling=sampling)
     try:
         response = adapter.generate(request) if adapter.preflight(request).ok else None
     except Exception:
         return None
-    return response.text if response is not None and response.ok and not response.tool_calls else None
+    if response is None or not response.ok or response.tool_calls:
+        return None
+    if timings is not None:
+        timings.add(response)
+    return response.text
 
 
 def judge(adapter: EngineAdapter, model: str, history: tuple[Message, ...], reply: str) -> JudgeVerdict | None:
@@ -258,7 +263,8 @@ def run_rp(adapter: EngineAdapter, model: str, *, judge_adapter: EngineAdapter |
            scratch_dir: Path | None = None, private_transcripts: Path | None = None, min_count: int = privacy.DEFAULT_MIN_COUNT,
            runs_directory: Path | None = None, test_size: str = "big", output_tokens: int = 1024,
            sampling: Sampling | None = None, artifacts: ArtifactDigests = ArtifactDigests(),
-           retry_of: str | None = None, profile: HardwareProfile | None = None) -> SuiteRun:
+           retry_of: str | None = None, profile: HardwareProfile | None = None, public_transcripts: bool = True,
+           collect_speed: bool = False) -> SuiteRun:
     """Evaluate prepared RP cases and save neutral, aggregate-only results."""
     private = private_cases is not None
     if (private != (scratch_dir is not None) or private and cases_path is not None
@@ -278,10 +284,11 @@ def run_rp(adapter: EngineAdapter, model: str, *, judge_adapter: EngineAdapter |
     if not cases:
         raise CaseError("no RP cases in the selected size")
     transcript_root = (privacy.scratch_path(private_transcripts) if private_transcripts is not None else
-                       None if private else privacy.output_root(privacy.WORKSPACE / "results"))
+                       None if private or not public_transcripts else privacy.output_root(privacy.WORKSPACE / "results"))
     source = "private" if private else "synthetic_file" if cases_path is not None else "synthetic_builtin"
     judge_alias = judge_model or model
     judge_mode = None if judge_adapter is None else "self_judged" if judge_alias == model else "separate_judge"
+    timings = CaseTimings() if collect_speed else None
 
     with ExitStack() as stack:
         replay = stack.enter_context(privacy.scratch_replay(privacy.scratch_path(scratch_dir))) if private else None
@@ -301,7 +308,7 @@ def run_rp(adapter: EngineAdapter, model: str, *, judge_adapter: EngineAdapter |
             try:
                 for index, case in enumerate(cases, 1):
                     history = messages(case)
-                    reply = generate(adapter, model, history, output_tokens=output_tokens, sampling=sampling)
+                    reply = generate(adapter, model, history, output_tokens=output_tokens, sampling=sampling, timings=timings)
                     attempted += 1
                     if reply is None:
                         generation_errors += 1
@@ -366,4 +373,5 @@ def run_rp(adapter: EngineAdapter, model: str, *, judge_adapter: EngineAdapter |
 
         journal.execute(work)
         return SuiteRun(journal.id, journal.status, next(iter(journal.results.values()), None), journal.directory,
-                        journal.v100_preflight)
+                        journal.v100_preflight, timings.summary(min_count if private else 1) if timings is not None else None,
+                        privacy.choice(journal.manifest["reason_code"], privacy.RUN_CODES))

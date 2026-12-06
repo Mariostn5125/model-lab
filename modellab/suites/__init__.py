@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from modellab import privacy
+from modellab.benchmark import CaseSpeed, CaseTimings
 from modellab.domain import CacheType, ExperimentSettings, HardwareProfile, Metric, Result, ResultStatus
 from modellab.engines import EngineAdapter, ErrorCode, GenerationRequest, LlamaCppAdapter, Message
 from modellab.engines.openai import OpenAIAdapter
@@ -28,6 +29,8 @@ class SuiteRun:
     result: Result | None
     directory: Path
     v100_preflight: dict[str, object] | None
+    speed: CaseSpeed | None = None
+    reason_code: str | None = None
 
 
 def write_transcript(root: Path, run_id: str, index: int, record: dict, *adapters: EngineAdapter | None) -> None:
@@ -54,7 +57,7 @@ def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Pat
               min_count: int = privacy.DEFAULT_MIN_COUNT, runs_directory: Path | None = None, output_tokens: int = 256,
               artifacts: ArtifactDigests = ArtifactDigests(), retry_of: str | None = None,
               profile: HardwareProfile | None = None, sampling: Sampling | None = None,
-              test_size: str | None = None, public_transcripts: bool = False) -> SuiteRun:
+              test_size: str | None = None, public_transcripts: bool = False, collect_speed: bool = False) -> SuiteRun:
     from modellab.suites import reasoning, tools
 
     if suite not in ("tools", "reasoning") or type(output_tokens) is not int or not 1 <= output_tokens <= 65536:
@@ -82,6 +85,7 @@ def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Pat
     version = document["schema_version"]
     source = "private" if private else "synthetic_file" if cases_path is not None else "synthetic_builtin"
     malformed = {ErrorCode.MALFORMED_JSON, ErrorCode.MALFORMED_RESPONSE, ErrorCode.RESPONSE_TOO_LARGE}
+    timings = CaseTimings() if collect_speed else None
 
     with ExitStack() as stack:
         replay = stack.enter_context(privacy.scratch_replay(scratch)) if scratch is not None else None
@@ -121,6 +125,8 @@ def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Pat
                                             else ErrorCode.SERVER_ERROR)
                     else:
                         observations.append(module.evaluate(case, response))
+                        if timings is not None:
+                            timings.add(response)
                         if public_transcripts and not private:
                             write_transcript(privacy.output_root(privacy.WORKSPACE / "results"), journal.id, index,
                                              {"case_id": case.id, "messages": [asdict(item) for item in request.messages],
@@ -170,4 +176,5 @@ def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Pat
 
         journal.execute(work)
         return SuiteRun(journal.id, journal.status, next(iter(journal.results.values()), None), journal.directory,
-                        journal.v100_preflight)
+                        journal.v100_preflight, timings.summary(min_count if private else 1) if timings is not None else None,
+                        privacy.choice(journal.manifest["reason_code"], privacy.RUN_CODES))

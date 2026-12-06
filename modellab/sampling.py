@@ -7,7 +7,8 @@ import re
 
 
 Scalar = str | int | float
-SAMPLERS = ("temperature", "top_p", "top_k", "min_p", "repeat_penalty", "max_tokens")
+SAMPLERS = ("temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty", "frequency_penalty",
+            "max_tokens")
 # Extra options can tune the engine request. Transport, input, and scoring
 # fields are controlled separately by the runner.
 _RESERVED = {
@@ -37,7 +38,8 @@ def engine_options(value: object) -> dict[str, Scalar]:
 
 def sampler_values(value: Mapping[str, object]) -> dict[str, int | float]:
     bounds = {"temperature": (0, 2), "top_p": (0, 1), "min_p": (0, 1),
-              "top_k": (0, 2**31 - 1), "repeat_penalty": (0, 100), "max_tokens": (1, 65536)}
+              "top_k": (0, 2**31 - 1), "repeat_penalty": (0, 100), "max_tokens": (1, 65536),
+              "presence_penalty": (-2, 2), "frequency_penalty": (-2, 2)}
     if any(key not in bounds or not _bounded(item, *bounds[key], integer=key in ("top_k", "max_tokens"))
            or key == "repeat_penalty" and item == 0 for key, item in value.items()):
         raise ValueError("invalid sampler setting")

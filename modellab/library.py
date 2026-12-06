@@ -224,7 +224,7 @@ class Library:
             if not missing_ok:
                 raise
 
-    def change_preset(self, model: str, name: str, value: dict | None) -> None:
+    def change_preset(self, model: str, name: str, value: dict | None, *, overwrite: bool = True) -> None:
         slug(name)
         with self._locked():
             row = asdict(self.get(model))
@@ -233,6 +233,8 @@ class Library:
                     raise ValueError("unknown preset")
                 del row["presets"][name]
             else:
+                if name in row["presets"] and not overwrite:
+                    raise ValueError("preset already exists; use --overwrite to replace it")
                 preset(value)
                 row["presets"][name] = value
             self._write(self._model_path(model), asdict(ModelEntry.from_record(row)))
@@ -277,4 +279,13 @@ class Library:
                    "judge_mode": privacy.choice(result.settings.engine_options.get("judge_mode"),
                                                 ("self_judged", "separate_judge")) if result is not None else None,
                    "reason_code": privacy._result_reason(result.reason_code) if result is not None else None}
-        self._write(self.root / "history" / slug(model) / (run_id + ".json"), summary)
+        self.write_history(model, run_id, summary)
+
+    def write_history(self, model: str, run_id: str, summary: dict[str, object]) -> None:
+        """Store a caller-projected aggregate record under a neutral run ID."""
+        self.get(model)
+        if not privacy.ATTEMPT_ID.fullmatch(run_id):
+            raise ValueError("invalid history run ID")
+        path = self.root / "history" / slug(model) / (run_id + ".json")
+        with privacy.open_directory(path.parent, create=True):
+            _atomic_json(path, summary)

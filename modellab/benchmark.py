@@ -12,7 +12,7 @@ from hashlib import sha256
 from http.client import HTTPException
 import json
 import random
-from statistics import median
+from statistics import mean, median
 from time import perf_counter_ns
 from typing import TYPE_CHECKING
 from urllib.error import HTTPError, URLError
@@ -233,6 +233,42 @@ def _aggregate(values: list[int | float], unit: str) -> Metric:
     return Metric(unit=unit, value=value, uncertainty=max(values) - min(values))
 
 
+def _token_rate(tokens: int | None, duration_ns: int | None) -> float | None:
+    if tokens is not None and duration_ns is not None and duration_ns > 0:
+        return tokens * 1_000_000_000 / duration_ns
+    return None
+
+
+@dataclass(frozen=True)
+class CaseSpeed:
+    decode_tps: float | None = None
+    latency_ns: float | None = None
+    decode_samples: int = 0
+    latency_samples: int = 0
+
+
+class CaseTimings:
+    """Use the speed benchmark's decode phase and client latency on suite replies."""
+
+    def __init__(self) -> None:
+        self.decode_rates: list[float] = []
+        self.latencies: list[int] = []
+
+    def add(self, response: GenerationResponse) -> None:
+        timings = response.timings
+        rate = _token_rate(timings.decode_tokens, timings.decode_ns)
+        if rate is not None:
+            self.decode_rates.append(rate)
+        if timings.end_to_end_ns is not None and timings.end_to_end_ns > 0:
+            self.latencies.append(timings.end_to_end_ns)
+
+    def summary(self, min_count: int) -> CaseSpeed:
+        decode_count = len(self.decode_rates) if len(self.decode_rates) >= min_count else 0
+        latency_count = len(self.latencies) if len(self.latencies) >= min_count else 0
+        return CaseSpeed(mean(self.decode_rates) if decode_count else None,
+                         mean(self.latencies) if latency_count else None, decode_count, latency_count)
+
+
 def _server_input_tokens(response: GenerationResponse) -> int | None:
     count = response.counts.input_tokens
     return count if count is not None else response.timings.prefill_tokens
@@ -430,8 +466,7 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
             for name, count, duration in (("prefill_tokens_per_second", timing.prefill_tokens, timing.prefill_ns),
                                            ("decode_tokens_per_second", timing.decode_tokens, timing.decode_ns),
                                            ("end_to_end_output_tokens_per_second", response.counts.output_tokens, e2e)):
-                if count is not None and duration is not None and duration > 0:
-                    values[name] = count * 1_000_000_000 / duration
+                values[name] = _token_rate(count, duration)
             for name, value in values.items():
                 if value is not None:
                     samples[name].append(value)

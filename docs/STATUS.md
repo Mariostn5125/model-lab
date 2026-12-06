@@ -614,6 +614,14 @@
   an explicit external directory. Judge rationales remain transient.
   `./check.sh` passed with 320 tests passing and 46 environment-dependent skips.
 
+- B2 adds `tune` for capped sampler grids and seeded random subsets over saved
+  tools and RP sets. Repeats report mean quality and candidate timing, plus
+  the mean and spread of the combined score. Private runs retain the existing
+  endpoint checks and count thresholds. The sweep writes aggregate reports and
+  per-model history, keeps completed combinations on interruption, and can save
+  a winning preset with explicit overwrite protection. `./check.sh` passed
+  with 329 tests passing and 47 environment-dependent skips.
+
 ## Next
 
 - Compare strong local models on v2 to measure how well the new cases separate
@@ -629,8 +637,8 @@
 ## Blocked
 
 Socket restrictions block loopback HTTP integration verification for milestones
-10, 11, 12, 14, 15 and 17. In-memory transport tests and synthetic API fixtures
-run in this environment. Runtime allocation validation still needs hardware
+10, 11, 12, 14, 15 and 17 and the B2 sweep. In-memory transport tests and
+synthetic API fixtures run in this environment. Runtime allocation validation still needs hardware
 calibration. Bubblewrap is installed here, but the environment
 denies the socket needed to initialize its isolated network namespace. The live
 executor tests are skipped until that namespace is usable. The fail-closed
