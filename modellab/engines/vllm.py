@@ -178,8 +178,7 @@ class OneCatVLLMAdapter(ForkGuard, LlamaCppAdapter):
             raise
 
     def tokenize(self, text: str) -> int | None:
-        # No llama.cpp-specific tokenizer request is substituted on an unknown
-        # vLLM build. The benchmark labels input length unverified.
+        # The benchmark calibrates against generation counts for this adapter.
         return None
 
     def provenance(self) -> dict[str, object]:

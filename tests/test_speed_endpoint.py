@@ -34,7 +34,10 @@ class SpeedEndpointCases:
         self.tokenizer_available = True
         self.template_available = True
         self.usage = True
+        self.stream_counts = True
         self.timings = True
+        self.prompt_count = lambda words: words + 1
+        self.prefill_milliseconds = lambda: 2000
         self.config = SpeedConfig(300000, contexts=(8,), mtp_modes=("uncontrolled",), output_tokens=4, warmups=1, repeats=2)
 
     def reply(self, route, body):
@@ -50,12 +53,13 @@ class SpeedEndpointCases:
             self.generations += 1
             if self.generations == self.fail_generation:
                 return 500, content_type, b"synthetic-private-canary http://example.com"
-            size = len(body["messages"][0]["content"].split()) + 1
+            size = self.prompt_count(len(body["messages"][0]["content"].split()))
             metadata = {}
-            if self.usage:
+            if self.usage and (self.stream_counts or not body["stream"]):
                 metadata["usage"] = {"prompt_tokens": size, "completion_tokens": 4, "total_tokens": size + 4}
-            if self.timings:
-                metadata["timings"] = {"prompt_n": size, "prompt_ms": 2000, "predicted_n": 4, "predicted_ms": 1000}
+            if self.timings and (self.stream_counts or not body["stream"]):
+                metadata["timings"] = {"prompt_n": size, "prompt_ms": self.prefill_milliseconds(),
+                                       "predicted_n": 4, "predicted_ms": 1000}
             if body["stream"]:
                 chunks = [
                     {"choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}]},
@@ -85,7 +89,8 @@ class SpeedEndpointCases:
         run = self.execute(replace(self.config, contexts=(8192, 65536, 262144), warmups=0, repeats=1))
         self.assertEqual(run.status, "complete")
         self.assertEqual([cell.metrics["input_tokens"].value for cell in run.results], [8192, 65536, 262144])
-        self.assertTrue(all(cell.settings.engine_options["input_length_verification"] == "verified_chat" for cell in run.results))
+        self.assertTrue(all(cell.settings.engine_options["input_length_verification"] == "tokenizer" for cell in run.results))
+        self.assertTrue(all(cell.settings.engine_options["calibration_requests"] == "0" for cell in run.results))
         self.assertTrue(all(cell.metrics["decode_tokens_per_second"].value == 4 for cell in run.results))
         self.assertTrue(all(cell.metrics["time_to_first_output_ns"].value is not None for cell in run.results))
         self.assertTrue(any(route == "/tokenize" for route, _ in self.calls))
@@ -125,7 +130,10 @@ class SpeedEndpointCases:
         # A non-tokenizing endpoint still supports explicitly unverified measurements.
         run = self.execute()
         cell = run.results[0]
-        self.assertEqual(cell.settings.engine_options["input_length_verification"], "tokenizer_unavailable")
+        self.assertEqual(cell.status, ResultStatus.PARTIAL)
+        self.assertEqual(cell.reason_code, "input_length_unreached")
+        self.assertEqual(cell.settings.engine_options["input_length_verification"], "unverified")
+        self.assertNotIn("calibration_input_tokens", cell.settings.engine_options)
         self.assertEqual(cell.settings.engine_options["output_length_verification"], "unverified_usage_missing")
         for name in ("prefill_tokens_per_second", "decode_tokens_per_second", "input_tokens", "output_tokens"):
             self.assertIsNone(cell.metrics[name].value)
@@ -137,7 +145,8 @@ class SpeedEndpointCases:
         run = self.execute()
         cell = run.results[0]
         self.assertEqual(cell.status, ResultStatus.COMPLETE)
-        self.assertEqual(cell.settings.engine_options["input_length_verification"], "content_only")
+        self.assertEqual(cell.settings.engine_options["input_length_verification"], "unverified")
+        self.assertEqual(cell.settings.engine_options["calibration_requests"], "0")
         self.assertEqual(cell.metrics["input_tokens"].value, 9)
 
     def test_llamacpp_cache_disabled_and_warmups_have_distinct_verified_prompts(self):
@@ -180,6 +189,114 @@ class MemorySpeedEndpointTests(SpeedEndpointCases, unittest.TestCase):
         if status != 200:
             raise HTTPError(request.full_url, status, "synthetic error", {}, MemoryResponse(payload, status, content_type))
         return MemoryResponse(payload, status, content_type)
+
+    def test_long_context_calibrates_in_three_warmups_without_polluting_measurements(self):
+        self.tokenizer_available = self.template_available = False
+        self.prompt_count = lambda words: words * 3 // 4 + 14400
+        self.prefill_milliseconds = lambda: 1 if self.generations <= 3 else 2000
+        target = 260000
+        run = self.execute(replace(self.config, contexts=(target,), model_context_limit=262144))
+        cell, = run.results
+        self.assertEqual(cell.status, ResultStatus.COMPLETE)
+        self.assertEqual(cell.settings.engine_options["input_length_verification"], "server_count_calibrated")
+        self.assertEqual(cell.settings.engine_options["calibration_requests"], "3")
+        self.assertEqual(cell.settings.engine_options["warmup_attempts"], "3")
+        self.assertEqual(cell.settings.engine_options["measured_attempts"], "2")
+        self.assertEqual(cell.sample_count, 2)
+        bodies = [body for route, body in self.calls if route == "/v1/chat/completions"]
+        self.assertEqual([body["stream"] for body in bodies], [False, False, False, True, True])
+        prompts = [body["messages"][0]["content"] for body in bodies]
+        counts = [self.prompt_count(len(prompt.split())) for prompt in prompts]
+        self.assertEqual(len({prompt.split(" ", 1)[0] for prompt in prompts}), 5)
+        self.assertEqual(counts[0], 209400)
+        self.assertGreater(abs(counts[1] - target) * 200, target)
+        self.assertTrue(all(abs(count - target) * 200 <= target for count in counts[2:]))
+        self.assertTrue(all(count + self.config.output_tokens <= 262144 for count in counts))
+        self.assertEqual(cell.settings.engine_options["calibration_input_tokens"], str(counts[2]))
+        self.assertEqual(cell.metrics["input_tokens"].value, counts[3])
+        self.assertEqual(cell.metrics["input_tokens_samples"].value, 2)
+        self.assertEqual(cell.metrics["prefill_ns"].value, 2_000_000_000)
+        self.assertEqual(cell.metrics["prefill_tokens_per_second"].value, counts[3] / 2)
+        self.assertEqual(cell.metrics["prefill_tokens_per_second"].uncertainty, 0)
+        rows = [Result.from_dict(row) for row in json.loads((run.directory / "results.json").read_text())]
+        self.assertEqual(rows, [cell])
+
+    def test_non_streaming_probe_can_calibrate_when_sse_omits_counts(self):
+        self.tokenizer_available = self.template_available = self.stream_counts = False
+        run = self.execute(replace(self.config, contexts=(1000,)))
+        cell, = run.results
+        options = cell.settings.engine_options
+        self.assertEqual(cell.status, ResultStatus.COMPLETE)
+        self.assertEqual(options["input_length_verification"], "server_count_calibrated")
+        self.assertEqual(options["calibration_input_tokens"], "1001")
+        self.assertIsNone(cell.metrics["input_tokens"].value)
+        self.assertEqual(cell.metrics["input_tokens_samples"].value, 0)
+        self.assertEqual(cell.sample_count, 2)
+
+    def test_missing_usage_calibrates_from_prompt_timing_and_counts_toward_warmups(self):
+        self.tokenizer_available = self.template_available = self.usage = False
+        self.prompt_count = lambda words: words + 30
+        run = self.execute(replace(self.config, contexts=(1000,), warmups=4))
+        cell, = run.results
+        options = cell.settings.engine_options
+        self.assertEqual(cell.status, ResultStatus.COMPLETE)
+        self.assertEqual(options["input_length_verification"], "server_count_calibrated")
+        self.assertEqual(options["calibration_requests"], "2")
+        self.assertEqual(options["warmup_attempts"], "4")
+        self.assertEqual(options["output_length_verification"], "unverified_usage_missing")
+        self.assertEqual(self.generations, 6)
+        self.assertEqual(cell.metrics["input_tokens"].value, 1001)
+        self.assertEqual(cell.metrics["input_tokens_samples"].value, 2)
+
+    def test_unreachable_target_keeps_achieved_input_count_and_partial_status(self):
+        self.tokenizer_available = self.template_available = False
+        self.prompt_count = lambda words: min(words, 800)
+        run = self.execute(replace(self.config, contexts=(1000,), warmups=0))
+        cell, = run.results
+        options = cell.settings.engine_options
+        self.assertEqual(run.status, "partial")
+        self.assertEqual(cell.status, ResultStatus.PARTIAL)
+        self.assertEqual(cell.reason_code, "input_length_unreached")
+        self.assertEqual(options["input_length_verification"], "unverified")
+        self.assertEqual(options["calibration_requests"], "3")
+        self.assertEqual(options["calibration_input_tokens"], "800")
+        self.assertEqual(options["warmup_attempts"], "3")
+        self.assertEqual(options["measured_attempts"], "2")
+        self.assertEqual(cell.metrics["input_tokens"].value, 800)
+        self.assertEqual(cell.metrics["input_tokens_samples"].value, 2)
+        self.assertEqual(self.generations, 5)
+
+    def test_template_overflow_during_calibration_prevents_measured_requests(self):
+        self.tokenizer_available = self.template_available = False
+        output = StringIO()
+        with redirect_stdout(output):
+            code = main(["run", "speed", "--base-url", self.base_url, "--api-key", "", "--model", "synthetic-model",
+                         "--model-context-limit", "1004", "--contexts", "1000", "--output-tokens", "4", "--warmups", "0",
+                         "--mtp", "uncontrolled", "--runs-dir", str(self.root)])
+        self.assertEqual(code, 3)
+        directory, = self.root.iterdir()
+        cell, = [Result.from_dict(row) for row in json.loads((directory / "results.json").read_text())]
+        self.assertEqual(cell.status, ResultStatus.UNSUPPORTED)
+        self.assertEqual(cell.reason_code, "context_exceeds_limit_with_template")
+        self.assertEqual(self.generations, 1)
+        options = cell.settings.engine_options
+        self.assertEqual(options["calibration_input_tokens"], "1001")
+        self.assertEqual(options["warmup_attempts"], "1")
+        self.assertEqual(options["measured_attempts"], "0")
+        self.assertEqual(cell.sample_count, 0)
+        self.assertTrue(all(metric.value is None for metric in cell.metrics.values()))
+        self.assertIn("calibration input tokens=1001", output.getvalue())
+
+    def test_measured_input_drift_downgrades_successful_calibration(self):
+        self.tokenizer_available = self.template_available = False
+        self.prompt_count = lambda words: words if self.generations == 1 else words - 6
+        run = self.execute(replace(self.config, contexts=(1000,), repeats=1))
+        cell, = run.results
+        options = cell.settings.engine_options
+        self.assertEqual(cell.reason_code, "input_length_unreached")
+        self.assertEqual(options["calibration_input_tokens"], "1000")
+        self.assertEqual(options["input_length_verification"], "unverified")
+        self.assertEqual(cell.metrics["input_tokens"].value, 994)
 
     def test_invalid_cli_and_missing_endpoint_do_not_write_results(self):
         for extra in (["--repeats", "0"], ["--contexts", "0"]):

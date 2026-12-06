@@ -12,7 +12,7 @@ import sys
 from modellab import privacy
 from modellab.cache import MetadataCache, ScoutError
 from modellab.scout import DEFAULT_ENGINE_REPOS, GITHUB_BASE, HF_BASE, scout
-from modellab.benchmark import DEFAULT_CONTEXTS, SpeedConfig, SpeedEndpoint, prompt_cache_policy, run_speed
+from modellab.benchmark import DEFAULT_CONTEXTS, DEFAULT_TEMPLATE_MARGIN, SpeedConfig, SpeedEndpoint, prompt_cache_policy, run_speed
 from modellab.engines import EngineAdapter, Support
 from modellab.engines import LlamaCppAdapter, IkLlamaCppAdapter, ServerSettings, ServerError
 from modellab.engines import StrataAdapter, OneCatVLLMAdapter, VLLMSettings
@@ -280,9 +280,12 @@ def _speed_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--engine-style", choices=("openai", "llamacpp"), default="openai",
                         help="llamacpp explicitly disables prompt caching; all speed samples use distinct prompts.")
     parser.add_argument("--model-context-limit", required=True, type=_bytes, help="Caller-asserted total input + output limit.")
-    parser.add_argument("--contexts", nargs="+", type=_bytes, default=list(DEFAULT_CONTEXTS), help="Input-token targets.")
+    parser.add_argument("--contexts", nargs="+", type=_bytes, default=list(DEFAULT_CONTEXTS),
+                        help="Input-token targets. Choose the top target as the limit minus output tokens "
+                             f"and a template margin (normally {DEFAULT_TEMPLATE_MARGIN} tokens).")
     parser.add_argument("--output-tokens", type=_bytes, default=128)
-    parser.add_argument("--warmups", type=_bytes, default=1)
+    parser.add_argument("--warmups", type=_bytes, default=1,
+                        help="Warmup count. Without a tokenizer, calibration can require up to three warmups.")
     parser.add_argument("--repeats", type=_bytes, default=3)
     parser.add_argument("--seed", type=_bytes, default=0)
     parser.add_argument("--mtp", nargs="+", choices=("on", "off", "uncontrolled"), default=["off", "on"],
@@ -312,7 +315,13 @@ def _speed(args: argparse.Namespace) -> int:
     print(f"{run.id}: {run.status}; {len(run.results)} cells; runs directory contains manifest.json and results.json")
     print(f"Prompt cache policy: {prompt_cache_policy(adapter)}.")
     for cell in run.results:
-        print(f"{cell.case_group_id}: {cell.status.value}; samples={cell.sample_count}; reason={cell.reason_code or 'none'}")
+        options = cell.settings.engine_options
+        details = f"; input verification={options['input_length_verification']}"
+        if (count := cell.metrics["input_tokens"].value) is not None:
+            details += f"; measured input tokens={count}"
+        if (count := options.get("calibration_input_tokens")) is not None:
+            details += f"; calibration input tokens={count}"
+        print(f"{cell.case_group_id}: {cell.status.value}; samples={cell.sample_count}; reason={cell.reason_code or 'none'}{details}")
     return 0 if run.status == "complete" else 3
 
 

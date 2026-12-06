@@ -2,11 +2,12 @@
 
 Token callbacks must count the complete chat input to assert exact input length.
 Content-only tokenization is useful but stays explicitly unverified for chat.
+Without a tokenizer, separate warmups calibrate length from server counts.
 Spread is max minus min; nanosecond/count medians round half up to integers.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http.client import HTTPException
 import json
 import random
@@ -27,6 +28,9 @@ if TYPE_CHECKING:
 
 
 DEFAULT_CONTEXTS = (8192, 65536, 262144)
+DEFAULT_TEMPLATE_MARGIN = 512
+MAX_CALIBRATION_REQUESTS = 3
+MAX_PROMPT_WORDS = 1400000
 GENERATOR_VERSION = "synthetic-words-v2-distinct-prefix"
 
 
@@ -88,15 +92,7 @@ class SyntheticPrompt:
     reason: str
 
 
-def synthetic_prompt(target: int, seed: int, tokenizer: Tokenizer | None, *, sample_index: int = 0) -> SyntheticPrompt:
-    """Search bounded word prefixes and verify equality, never infer token counts.
-
-    Search assumes approximately monotonic prefix counts only to find candidates.
-    Equality from the callback is always required; unsuccessful searches remain
-    unverified. No text-length estimate is used as a token measurement.
-    """
-    if type(target) is not int or not 1 <= target <= 1048576:
-        raise ValueError("invalid synthetic input length")
+def _prompt_words(count: int, seed: int, sample_index: int) -> list[str]:
     if type(sample_index) is not int or sample_index < 0:
         raise ValueError("sample index must be nonnegative")
     # A unique leading word changes before the body, even for one-word prompts.
@@ -109,8 +105,21 @@ def synthetic_prompt(target: int, seed: int, tokenizer: Tokenizer | None, *, sam
         if number < 0:
             break
     rng = random.Random((seed << 32) + sample_index)
-    words = [rng.choice(("red", "blue", "green", "gold")) for _ in range(min(target * 2 + 64, 1400000))]
+    words = [rng.choice(("red", "blue", "green", "gold")) for _ in range(count)]
     words[0] = "".join(letters)
+    return words
+
+
+def synthetic_prompt(target: int, seed: int, tokenizer: Tokenizer | None, *, sample_index: int = 0) -> SyntheticPrompt:
+    """Search bounded word prefixes and verify equality, never infer token counts.
+
+    Search assumes approximately monotonic prefix counts only to find candidates.
+    Equality from the callback is always required; unsuccessful searches remain
+    unverified. No text-length estimate is used as a token measurement.
+    """
+    if type(target) is not int or not 1 <= target <= 1048576:
+        raise ValueError("invalid synthetic input length")
+    words = _prompt_words(target if tokenizer is None else min(target * 2 + 64, MAX_PROMPT_WORDS), seed, sample_index)
     candidate = " ".join(words[:target])
     if tokenizer is None:
         return SyntheticPrompt(candidate, False, "tokenizer_unavailable")
@@ -215,6 +224,29 @@ def _aggregate(values: list[int | float], unit: str) -> Metric:
     return Metric(unit=unit, value=value, uncertainty=max(values) - min(values))
 
 
+def _server_input_tokens(response: GenerationResponse) -> int | None:
+    count = response.counts.input_tokens
+    return count if count is not None else response.timings.prefill_tokens
+
+
+def _within_input_tolerance(count: int | None, target: int) -> bool:
+    return count is not None and abs(count - target) * 200 <= target
+
+
+def _rescale_prompt(observations: list[tuple[int, int]], target: int) -> int:
+    words, count = observations[-1]
+    estimate = (words * target + count // 2) // count if count else words * 2
+    if len(observations) > 1:
+        previous_words, previous_count = observations[-2]
+        word_change, count_change = words - previous_words, count - previous_count
+        if word_change * count_change > 0:
+            # Two observed sizes can account for a fixed template overhead.
+            estimate = words + word_change * (target - count) // count_change
+    if estimate == words:
+        estimate += 1 if count < target else -1
+    return min(MAX_PROMPT_WORDS, max(1, estimate))
+
+
 def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
                    run_id: str, input_tokens: int, mtp_mode: str,
                    tokenizer: Tokenizer | None = None, clock: Callable[[], int] = perf_counter_ns,
@@ -225,11 +257,11 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
     if isinstance(adapter, SpeedEndpoint) and adapter.seed != config.seed:
         raise ValueError("endpoint seed must match the speed configuration")
     samples: dict[str, list[int | float]] = {name: [] for name in METRICS}
-    successes = failures = warmup_failures = attempted = 0
+    successes = failures = warmup_attempts = warmup_failures = attempted = calibration_requests = 0
     errors: dict[str, int] = {}
     options = {
         "input_tokens_requested": str(input_tokens), "mtp_mode": mtp_mode,
-        "input_length_verification": "not_checked", "output_length_verification": "not_checked",
+        "input_length_verification": "unverified", "output_length_verification": "not_checked",
         "prompt_cache": prompt_cache_policy(adapter), "seed": str(config.seed),
         "generation_seed": "requested_server_compliance_unverified" if isinstance(adapter, SpeedEndpoint) else "adapter_uncontrolled",
         "socket_timeout_seconds": str(adapter._timeout) if isinstance(adapter, SpeedEndpoint) else "adapter_defined",
@@ -246,7 +278,9 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
                                       key_cache_type=CacheType.F16, value_cache_type=CacheType.F16,
                                       mtp_enabled=mtp_mode == "on", engine_options={**options,
                                           "measured_attempts": str(attempted), "failure_count": str(failures),
+                                          "warmup_attempts": str(warmup_attempts),
                                           "warmup_failure_count": str(warmup_failures),
+                                          "calibration_requests": str(calibration_requests),
                                           "error_counts": json.dumps(errors, sort_keys=True)})
         metrics = {name: _aggregate(values, METRICS[name]) for name, values in samples.items()}
         if status not in (ResultStatus.FAILED, ResultStatus.UNSUPPORTED):
@@ -257,7 +291,8 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
                       case_group_id=f"speed-{input_tokens}-{mtp_mode}", settings=settings, status=status,
                       sample_count=successes, metrics=metrics, fit=None, reason_code=reason)
 
-    if input_tokens + config.output_tokens > config.model_context_limit:
+    input_capacity = config.model_context_limit - config.output_tokens
+    if input_tokens > input_capacity:
         return result(ResultStatus.UNSUPPORTED, "context_limit_exceeded_with_output_reserve")
     request = GenerationRequest(model=model, messages=(Message("user", "synthetic preflight"),),
                                 stream=config.stream, max_tokens=config.output_tokens, temperature=0,
@@ -271,37 +306,88 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
         if preflight.unsupported_features:
             reason += "_" + "_".join(feature.value for feature in preflight.unsupported_features)
         return result(ResultStatus.UNSUPPORTED if preflight.error == ErrorCode.UNSUPPORTED_FEATURE else ResultStatus.FAILED, reason)
-    output_verified = True
-    verification_reasons: set[str] = set()
-    cell_index = config.contexts.index(input_tokens) * len(config.mtp_modes) + config.mtp_modes.index(mtp_mode)
-    for index in range(config.warmups + config.repeats):
-        warmup = index < config.warmups
-        prompt = synthetic_prompt(input_tokens, config.seed, tokenizer,
-                                  sample_index=cell_index * (config.warmups + config.repeats) + index)
-        verification_reasons.add(prompt.reason)
-        options["input_length_verification"] = (prompt.reason if len(verification_reasons) == 1
-                                                 else "mixed_verification")
-        request = GenerationRequest(model=model, messages=(Message("user", prompt.text),), stream=config.stream,
-                                    max_tokens=config.output_tokens, temperature=0, mtp_enabled=request.mtp_enabled)
-        start = clock()
+
+    def generate(text: str, *, measured: bool, calibrating: bool = False) -> tuple[GenerationResponse, int]:
+        # Non-streaming calibration can get usage from servers that omit it in SSE.
+        prompt_request = replace(request, messages=(Message("user", text),), stream=request.stream and not calibrating)
+        start = clock() if measured else 0
         try:
-            response = adapter.generate(request)
+            response = adapter.generate(prompt_request)
         except Exception:
             response = GenerationResponse(error=ErrorCode.SERVER_ERROR)
-        elapsed = clock() - start
+        return response, clock() - start if measured else 0
+
+    def response_error(response: GenerationResponse, observed: int | None, *, exact: bool = False) -> str | None:
         error = response.error.value if response.error is not None else None
         if response.ok:
-            observed = response.counts.input_tokens
-            if observed is not None and observed + config.output_tokens > config.model_context_limit:
+            if observed is not None and observed > input_capacity:
                 error = "observed_input_exceeds_context_reserve"
-            elif prompt.verified and observed is not None and observed != input_tokens:
+            elif exact and observed is not None and observed != input_tokens:
                 error = "input_length_mismatch"
             if response.counts.output_tokens is not None and response.counts.output_tokens != config.output_tokens:
                 error = "output_length_mismatch"
+        return error
+
+    stride = config.warmups + config.repeats
+    cell_index = config.contexts.index(input_tokens) * len(config.mtp_modes) + config.mtp_modes.index(mtp_mode)
+    sample_base = cell_index * stride
+    first = synthetic_prompt(input_tokens, config.seed, tokenizer, sample_index=sample_base)
+    needs_calibration = first.reason in ("tokenizer_unavailable", "tokenizer_failed", "tokenizer_invalid")
+    words = input_tokens
+    length_unreached = False
+    if needs_calibration:
+        # Extra calibration prompts use indices beyond the regular matrix.
+        extra_base = len(config.contexts) * len(config.mtp_modes) * stride + cell_index * MAX_CALIBRATION_REQUESTS
+        observations: list[tuple[int, int]] = []
+        for index in range(MAX_CALIBRATION_REQUESTS):
+            sample_index = (sample_base if index < config.warmups else extra_base) + index
+            text = " ".join(_prompt_words(words, config.seed, sample_index))
+            response, _ = generate(text, measured=False, calibrating=True)
+            warmup_attempts += 1
+            calibration_requests += 1
+            observed = _server_input_tokens(response) if response.ok else None
+            warmup_failures += response_error(response, observed) is not None
+            if observed is None:
+                continue
+            if observed > input_capacity:
+                options["calibration_input_tokens"] = str(observed)
+                return result(ResultStatus.UNSUPPORTED, "context_exceeds_limit_with_template")
+            observations.append((words, observed))
+            if _within_input_tolerance(observed, input_tokens):
+                break
+            words = _rescale_prompt(observations, input_tokens)
+        length_unreached = True
+        if observations:
+            words, achieved = min(observations, key=lambda pair: abs(pair[1] - input_tokens))
+            options["calibration_input_tokens"] = str(achieved)
+            length_unreached = not _within_input_tolerance(achieved, input_tokens)
+        if not length_unreached:
+            options["input_length_verification"] = "server_count_calibrated"
+
+    output_verified = True
+    tokenizer_verified = True
+    for index in range(min(calibration_requests, config.warmups), stride):
+        warmup = index < config.warmups
+        sample_index = sample_base + index
+        exact = False
+        if needs_calibration:
+            text = " ".join(_prompt_words(words, config.seed, sample_index))
+        else:
+            prompt = first if index == 0 else synthetic_prompt(input_tokens, config.seed, tokenizer, sample_index=sample_index)
+            text, exact = prompt.text, prompt.verified
+            tokenizer_verified = tokenizer_verified and exact
+            options["input_length_verification"] = "tokenizer" if tokenizer_verified else "unverified"
+        response, elapsed = generate(text, measured=not warmup)
+        observed = _server_input_tokens(response) if response.ok else None
+        error = response_error(response, observed, exact=exact)
         if warmup:
+            warmup_attempts += 1
             warmup_failures += error is not None
             continue
         attempted += 1
+        if needs_calibration and observed is not None and not _within_input_tolerance(observed, input_tokens):
+            length_unreached = True
+            options["input_length_verification"] = "unverified"
         if error is not None:
             failures += 1
             errors[error] = errors.get(error, 0) + 1
@@ -312,7 +398,7 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
             timing = response.timings
             e2e = timing.end_to_end_ns if timing.end_to_end_ns is not None else elapsed
             values = {"end_to_end_ns": e2e, "time_to_first_output_ns": timing.time_to_first_output_ns,
-                      "stream_duration_ns": timing.stream_duration_ns, "input_tokens": response.counts.input_tokens,
+                      "stream_duration_ns": timing.stream_duration_ns, "input_tokens": observed,
                       "prefill_ns": timing.prefill_ns, "decode_ns": timing.decode_ns,
                       "prefill_tokens": timing.prefill_tokens, "decode_tokens": timing.decode_tokens,
                       "output_tokens": response.counts.output_tokens,
@@ -328,6 +414,8 @@ def run_speed_cell(adapter: EngineAdapter, model: str, config: SpeedConfig, *,
                     samples[name].append(value)
         if progress is not None:
             progress(result(ResultStatus.PARTIAL, "measurement_in_progress"))
+    if length_unreached:
+        return result(ResultStatus.PARTIAL, "input_length_unreached")
     status = ResultStatus.FAILED if not successes else ResultStatus.PARTIAL if failures or warmup_failures else ResultStatus.COMPLETE
     reason = "measurement_failures" if failures else "warmup_failures" if warmup_failures else None
     return result(status, reason)

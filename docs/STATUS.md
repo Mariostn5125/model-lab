@@ -350,8 +350,8 @@
 - 1Cat MTP on/off is supported only when help advertises the speculative JSON
   fields `method`, `mtp`, `num_speculative_tokens` and `null` for disabling it;
   otherwise both requests are unsupported. No llama.cpp cache types, cache flag
-  or tokenizer protocol are substituted. Its speed input length remains
-  unverified without a tokenizer rule, and caching is labeled distinct-prompts.
+  or tokenizer protocol are substituted. Speed input length uses the server-count
+  calibration described below, and caching is labeled distinct-prompts.
   Local model paths and offline Hub/Transformers environment settings avoid
   implicit model downloads; these settings are not a network sandbox.
 - Both adapters retain bounded `/health` readiness and terminate/reap owned
@@ -561,6 +561,18 @@
   and older records without a recognized source retain recorded suppression.
   Regression tests cover small categories in partial built-in runs and private
   suppression in Markdown and CSV. `./check.sh` passed with 295 tests passing
+  and 45 environment-dependent skips.
+
+- Speed cells without a tokenizer calibrate prompt length with up to three
+  non-streaming warmups. The count comes from `usage.prompt_tokens`, with
+  `timings.prompt_n` as a fallback. The runner targets within 0.5%, counts
+  calibration requests as warmups, and aggregates only the measured repeats.
+  Results record the verification method and separate the calibration count
+  from the measured input-token median. Cells that miss the target are partial
+  with `input_length_unreached`. A probe above the limit after reserving output
+  marks the cell unsupported with `context_exceeds_limit_with_template` before
+  any measured generation. The README documents a 512-token starting margin
+  for selecting the highest target. `./check.sh` passed with 301 tests passing
   and 45 environment-dependent skips.
 
 ## Next

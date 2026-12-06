@@ -43,7 +43,8 @@ SPEED_ERRORS = {code.value for code in ErrorCode} | {
 }
 RESULT_CODES = RUN_CODES | SPEED_ERRORS | {
     "group_suppressed", "context_limit_exceeded_with_output_reserve", "preflight_error",
-    "measurement_in_progress", "measurement_failures", "warmup_failures",
+    "measurement_in_progress", "measurement_failures", "warmup_failures", "input_length_unreached",
+    "context_exceeds_limit_with_template",
 }
 
 
@@ -221,11 +222,13 @@ def public_capabilities(capabilities: object) -> dict[str, str]:
 
 
 _SPEED_NUMBERS = ("input_tokens_requested", "seed", "model_context_limit", "warmups", "repeats",
-                  "measured_attempts", "failure_count", "warmup_failure_count")
+                  "measured_attempts", "failure_count", "warmup_attempts", "warmup_failure_count",
+                  "calibration_requests", "calibration_input_tokens")
 _OPTION_VALUES = {
     "mtp_mode": MODES,
     "input_length_verification": ("not_checked", "verified_chat", "content_only", "tokenizer_failed",
-                                  "tokenizer_unavailable", "tokenizer_invalid", "exact_length_not_found", "mixed_verification"),
+                                  "tokenizer_unavailable", "tokenizer_invalid", "exact_length_not_found", "mixed_verification",
+                                  "tokenizer", "server_count_calibrated", "unverified"),
     "output_length_verification": ("not_checked", "verified_usage", "unverified_usage_missing"),
     "prompt_cache": CACHE_POLICIES,
     "generation_seed": ("requested_server_compliance_unverified", "adapter_uncontrolled"),

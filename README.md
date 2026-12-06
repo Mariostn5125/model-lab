@@ -36,6 +36,14 @@ are unknown. `run` supports speed, tools, reasoning, coding, and writing.
 `scout --offline` uses previously cached metadata, including stale entries with
 their age.
 
+For `run speed`, set the largest `--contexts` target to the model context limit
+minus `--output-tokens` and a chat-template margin. Start with a 512-token margin.
+For example, a 262,144-token limit and 128 output tokens give a top target of
+261,504 input tokens. Without `/tokenize`, the runner uses up to three
+non-streaming warmups to calibrate against the server's reported count. If a probe's count
+plus the output reserve exceeds the limit, the cell is unsupported and measured
+requests are skipped.
+
 `report` reads stored aggregates and writes `runs/<attempt>/report.md` and
 `runs/results.csv`. Use `--run ID` to render Markdown for a single attempt.
 The CSV still covers all lineages and uses the latest complete attempt in each
