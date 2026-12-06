@@ -26,9 +26,10 @@ from modellab.suites import SuiteRun, coding, run_suite, writing
 from modellab.suites.schema import read_json_document
 from modellab.config import load_profile
 from modellab.domain import CacheType, ExperimentSettings, HardwareProfile, Metric, Result, ResultStatus, ValidationError
-from modellab.fit import MAX_BYTES
-from modellab.golden import extract_golden
+from modellab.fit import MAX_BYTES, account_weights
+from modellab.golden import extract_golden, extract_golden_shards
 from modellab.metadata import UnresolvedMetadata, load_gguf, normalize_gguf
+from modellab.metadata.gguf import GGUFError, gguf_weight_inventory, reconcile_gguf_size
 from modellab.placement import (
     Decision, DeviceAllowance, FitReport, HostAllowance, MTPSettings, PlacementPlan,
     estimate_fit, incomplete_fit, layer_range,
@@ -101,8 +102,10 @@ def _scout(args: argparse.Namespace) -> int:
 def _golden_arguments(parser: argparse.ArgumentParser) -> None:
     actions = parser.add_subparsers(dest="action", required=True)
     extract = actions.add_parser("extract", help="Extract a golden tensor inventory from a local GGUF prefix.")
-    extract.add_argument("--header", type=Path, required=True, help="Local GGUF prefix containing the full directory.")
-    extract.add_argument("--file-bytes", type=_bytes, required=True, help="Published full artifact size.")
+    extract.add_argument("--header", action="append", type=Path, required=True,
+                         help="Local GGUF prefix containing the full directory. Repeat for split artifacts.")
+    extract.add_argument("--file-bytes", action="append", type=_bytes, required=True,
+                         help="Full size in bytes for each --header, in the same order.")
     extract.add_argument("--fixture-id", required=True, help="Neutral identifier for the fixture.")
     extract.add_argument("--revision", required=True, help="Pinned revision containing the artifact.")
     extract.add_argument("--artifact-sha256", "--sha256", required=True, help="Published SHA-256 of the full artifact.")
@@ -110,13 +113,19 @@ def _golden_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _golden(args: argparse.Namespace) -> None:
-    header = privacy.case_path(args.header, private=False)
+    if len(args.header) != len(args.file_bytes):
+        raise ValidationError("provide one --file-bytes for each --header")
+    headers = [privacy.case_path(path, private=False) for path in args.header]
     destination = privacy.output_root(args.out)
-    if destination == header or destination.suffix != ".json":
+    if destination in headers or destination.suffix != ".json":
         raise ValidationError("golden output must be a separate JSON file")
-    with privacy.open_case(header) as stream:
-        record = extract_golden(stream, fixture_id=args.fixture_id, revision=args.revision,
-                                artifact_sha256=args.artifact_sha256, file_bytes=args.file_bytes)
+    identity = {"fixture_id": args.fixture_id, "revision": args.revision, "artifact_sha256": args.artifact_sha256}
+    with ExitStack() as stack:
+        streams = [stack.enter_context(privacy.open_case(header)) for header in headers]
+        if len(streams) == 1:
+            record = extract_golden(streams[0], file_bytes=args.file_bytes[0], **identity)
+        else:
+            record = extract_golden_shards(list(zip(streams, args.file_bytes, strict=True)), **identity)
     with privacy.open_directory(destination.parent, create=True):
         pass
     _atomic_json(destination, record)
@@ -126,8 +135,10 @@ def _golden(args: argparse.Namespace) -> None:
 def _fit_arguments(parser: argparse.ArgumentParser) -> None:
     parser.epilog = "Exit codes: 0 fits, 1 does not fit, 2 invalid input, 3 incomplete. Allowances are uncalibrated; omitted required amounts remain unknown."
     parser.add_argument("--profile", required=True, help="Hardware TOML profile.")
-    parser.add_argument("--gguf", required=True, help="GGUF file (first shard for split models).")
-    parser.add_argument("--shard", action="append", default=[], help="Additional GGUF shard; repeat for each file.")
+    parser.add_argument("--gguf", "--shard", action="append", required=True,
+                        help="GGUF file or prefix. Repeat for split models.")
+    parser.add_argument("--file-bytes", action="append", type=_bytes,
+                        help="Declared full size in bytes. When given, supply one per GGUF in the same order.")
     parser.add_argument("--context", type=_bytes, required=True, help="Requested tokens per sequence.")
     parser.add_argument("--concurrency", type=_bytes, default=1)
     parser.add_argument("--kv-type", choices=("f16", "q8_0", "q4_0"), default="f16", help="Key type and default value type.")
@@ -191,7 +202,18 @@ def _fit(args: argparse.Namespace) -> FitReport:
     )
     if mtp.enabled and mtp.speculative_tokens == 0:
         raise ValidationError("enabled MTP requires positive speculative-tokens")
-    shards = [load_gguf(path) for path in [args.gguf, *args.shard]]
+    if args.file_bytes is not None and len(args.file_bytes) != len(args.gguf):
+        raise ValidationError("provide one --file-bytes for each --gguf")
+    sizes = args.file_bytes if args.file_bytes is not None else [None] * len(args.gguf)
+    shards = []
+    for number, (path, file_size) in enumerate(zip(args.gguf, sizes, strict=True), 1):
+        try:
+            shard = load_gguf(path, declared_file_size=file_size)
+            if file_size is not None:
+                reconcile_gguf_size(shard)
+        except GGUFError as error:
+            raise GGUFError(f"GGUF input {number}: {error}") from error
+        shards.append(shard)
     try:
         # Metadata-only reads cannot supply a full payload hash or pinned revision.
         # These explicit unverified sentinels are not fabricated artifact digests.
@@ -201,7 +223,13 @@ def _fit(args: argparse.Namespace) -> FitReport:
             artifact_digest="unverified-local-artifact-set",
         )
     except UnresolvedMetadata as error:
-        return incomplete_fit(profile, context_tokens=args.context, concurrency=args.concurrency, mtp=mtp, reason=str(error))
+        weights = None
+        if error.reason != "incomplete_shards":
+            inventory = account_weights(*gguf_weight_inventory(shards))
+            weights = {shard_id: amount.stored_bytes for shard_id, amount in inventory.by_shard.items()} or None
+        reason = error.reason if error.reason == "unsupported_architecture_kv" else str(error)
+        return incomplete_fit(profile, context_tokens=args.context, concurrency=args.concurrency, mtp=mtp,
+                              reason=reason, gguf_tensor_bytes_by_shard=weights)
     layer_devices: dict[int, str] = {}
     for item in args.layer_device:
         selected, separator, device = item.partition("=")
@@ -227,6 +255,9 @@ def _fit(args: argparse.Namespace) -> FitReport:
 
 def _print_fit(report: FitReport) -> None:
     print(f"Decision: {report.decision.value.replace('_', ' ')} ({report.calibration})")
+    if report.gguf_tensor_bytes_by_shard is not None:
+        for shard_id, stored_bytes in report.gguf_tensor_bytes_by_shard.items():
+            print(f"GGUF {shard_id} stored tensor bytes: {stored_bytes}")
     print("All amounts are bytes; required = peak + reserved margin.")
     print(f"{'Device':<14} {'Budget':>14} {'Persistent':>14} {'Peak':>14} {'Reserve':>14} {'Remaining':>14}  Decision")
     for device, result in report.devices.items():

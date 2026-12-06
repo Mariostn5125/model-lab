@@ -96,6 +96,7 @@ class FitReport:
     reasons: list[str]
     calibration: str = "uncalibrated"
     schema_version: int = 1
+    gguf_tensor_bytes_by_shard: dict[str, int] | None = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), sort_keys=True, indent=2, allow_nan=False)
@@ -169,7 +170,8 @@ def _overall(devices: dict[str, DeviceFit]) -> Decision:
 
 
 def incomplete_fit(profile: HardwareProfile, *, context_tokens: int, concurrency: int,
-                   mtp: MTPSettings, reason: str) -> FitReport:
+                   mtp: MTPSettings, reason: str,
+                   gguf_tensor_bytes_by_shard: dict[str, int] | None = None) -> FitReport:
     """An unresolved metadata reader must not turn into a plausible zero estimate."""
     profile.__post_init__()
     if any(gpu.id == "host" for gpu in profile.gpus):
@@ -181,8 +183,11 @@ def incomplete_fit(profile: HardwareProfile, *, context_tokens: int, concurrency
     devices = {gpu.id: _device_result(gpu.usable_vram_bytes, gpu.reserved_margin_bytes,
                                      {"weights_bytes": None, "kv_bytes": None}, [reason]) for gpu in profile.gpus}
     devices["host"] = _device_result(profile.host_ram_budget_bytes, 0, {"engine_state_bytes": None}, [reason])
+    assumptions = ["Model metadata is unresolved; no complete memory total is available."]
+    if gguf_tensor_bytes_by_shard is not None:
+        assumptions.append("GGUF stored tensor bytes exclude padding and do not determine runtime placement or KV/state.")
     return FitReport(None, profile.id, context_tokens, context_tokens, concurrency, devices, (), {}, mtp,
-                     Decision.INCOMPLETE, ["Model metadata is unresolved; no complete memory total is available."], [reason])
+                     Decision.INCOMPLETE, assumptions, [reason], gguf_tensor_bytes_by_shard=gguf_tensor_bytes_by_shard)
 
 
 def estimate_fit(model: Model, quantization: Quantization, profile: HardwareProfile, *,

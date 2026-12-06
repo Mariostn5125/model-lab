@@ -31,7 +31,7 @@
   Tensor storage types now include F32, F16, BF16, Q4_0/Q4_1, Q5_0/Q5_1,
   Q8_0, and Q2_K/Q3_K/Q4_K/Q5_K/Q6_K/Q8_K. One GGML table supplies parser and
   weight-accounting layouts, with ggml's type_traits/block structs named as the
-  reference for coordinator review. IQ* and other types remain unsupported.
+  reference for coordinator review. Later additions are listed below.
 - Milestone 5: added `normalize_config`/`load_config` with explicit Llama dense
   and Qwen2-MoE rules for attention, GQA dimensions, dense/routed/shared expert
   tensors, sparse-layer schedules, sliding windows, biases and embedding ties.
@@ -111,7 +111,7 @@
   rules; the CLI returns incomplete for these layouts even with MTP disabled.
   The placement API accounts explicit MTP inventories/byte figures without
   inventing architecture geometry. GGUF
-  per-layer window rules, IQ* and other unlisted storage types, and big-endian
+  per-layer window rules, unlisted storage types, and big-endian
   files remain outside the supported subset. No invented
   geometry, quantization or published-size references are produced.
 - Milestone 10 implementation: added `modellab/engines/base.py` with an adapter
@@ -522,6 +522,20 @@
 - `./check.sh` passed in 18.6 seconds with 326 tests discovered, 282 passed,
   and 44 environment-dependent skips. The 128-iteration fuzz pass also
   passed all 25 tests.
+
+- GGUF parsing and weight accounting support IQ4_NL, IQ4_XS, MXFP4, NVFP4,
+  and seven Strata / Gyro trellis layouts in a separate fork table. Fork block
+  totals are exact, with the full block size attributed to payload because
+  the overhead split is unknown.
+- `fit` and `golden extract` accept repeated inputs and reconcile each
+  supplied `--file-bytes` against its own aligned tensor span. Golden extraction
+  accepts individual split members or a complete split set and works with
+  unfamiliar architectures. Fit reports directory-derived stored bytes per
+  shard when geometry is unresolved. Unknown KV and recurrent-state geometry
+  keeps the verdict `incomplete` with `unsupported_architecture_kv`.
+  All six local reference prefixes reconciled exactly through the extraction CLI.
+  Regression tests use synthetic inputs only. `./check.sh` passed with 286
+  tests passing and 44 existing environment-dependent skips.
 
 ## Next
 

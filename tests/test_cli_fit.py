@@ -92,6 +92,47 @@ class FitCliTests(unittest.TestCase):
         self.assertEqual(report["devices"]["gpu-0"]["required_bytes"], 1344)
         self.assertEqual(len(report["assignments"]), 2)
 
+    def test_split_prefixes_reconcile_each_declared_size(self) -> None:
+        common = [("split.count", 2, 2), ("split.tensors.count", 5, 2)]
+        first = gguf(dense_entries() + common + [("split.no", 2, 0)],
+                     [("token_embd.weight", (32, 8), 20, 0)])
+        second = gguf(common + [("split.no", 2, 1), ("general.alignment", 4, 64)],
+                      [("synthetic.weight", (128,), 143, 0)], alignment=64)
+        self.gguf.write_bytes(first.data[:first.directory_end])
+        second_path = self.directory / "second.head"
+        second_path.write_bytes(second.data[:second.directory_end])
+        files = ["--gguf", str(second_path)]
+        sizes = ["--file-bytes", str(len(first.data)), "--file-bytes", str(second.data_offset + 64)]
+        result = self.run_fit(*files, *sizes, *self.complete, "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["devices"]["gpu-0"]["components_bytes"]["weights_bytes"], 224)
+        bad_count = self.run_fit(*files, *sizes[:2])
+        self.assertEqual(bad_count.returncode, 2)
+        self.assertIn("one --file-bytes for each --gguf", bad_count.stderr)
+        wrong_size = self.run_fit(*files, *sizes[:2], "--file-bytes", str(len(second.data) + 1))
+        self.assertEqual(wrong_size.returncode, 2)
+        self.assertIn("GGUF input 2", wrong_size.stderr)
+        self.assertIn("final alignment", wrong_size.stderr)
+
+    def test_unknown_hybrid_reports_split_weights_and_unresolved_kv(self) -> None:
+        common = [("split.count", 2, 2), ("split.tensors.count", 5, 2)]
+        first = gguf(common + [("general.architecture", 8, "synthetic-hybrid"), ("split.no", 2, 0)],
+                     [("synthetic.weights", (64, 2), 40, 0)])
+        second = gguf(common + [("split.no", 2, 1)], [("synthetic.state", (128, 2), 149, 0)])
+        self.gguf.write_bytes(first.data[:first.directory_end])
+        second_path = self.directory / "second.head"
+        second_path.write_bytes(second.data[:second.directory_end])
+        result = self.run_fit(*self.complete, "--gguf", str(second_path), "--file-bytes", str(len(first.data)),
+                              "--file-bytes", str(len(second.data)), "--json")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["reasons"], ["unsupported_architecture_kv"])
+        self.assertEqual(report["decision"], "incomplete")
+        self.assertEqual(report["gguf_tensor_bytes_by_shard"], {"shard-0": 72, "shard-1": 116})
+        self.assertIsNone(report["devices"]["gpu-0"]["components_bytes"]["kv_bytes"])
+        self.assertIsNone(report["devices"]["gpu-0"]["peak_bytes"])
+
     def test_expert_offload_host_peak(self) -> None:
         self.profile.write_text(self.profile_text.replace("host_ram_budget_bytes = 8192", "host_ram_budget_bytes = 16384"), encoding="utf-8")
         self.gguf.write_bytes(gguf(qwen3_entries(), [

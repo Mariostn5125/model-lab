@@ -1,6 +1,6 @@
 """Offline byte reconciliation of published GGUF sizes and tensor directories."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
@@ -137,3 +137,44 @@ class PublishedGoldenTests(unittest.TestCase):
                 self.assertEqual(extract_golden(BytesIO(header), file_bytes=size, **settings)["file_bytes"], size)
         with self.assertRaisesRegex(ValidationError, "final alignment"):
             extract_golden(BytesIO(header), file_bytes=len(fixture.data) + 1, **settings)
+
+    def test_extract_cli_accepts_unknown_architecture_and_reconciles_split_sizes(self) -> None:
+        common = [("split.count", 2, 2), ("split.tensors.count", 5, 2)]
+        first = gguf(common + [("split.no", 2, 0), ("general.architecture", 8, "synthetic-hybrid")],
+                     [("synthetic.trunk", (32, 3), 39, 0)])
+        second = gguf(common + [("split.no", 2, 1), ("general.alignment", 4, 64)],
+                      [("synthetic.state", (128,), 145, 0)], alignment=64)
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+            first_path, second_path, output = (Path(folder) / name for name in ("first.head", "second.head", "split.json"))
+            first_path.write_bytes(first.data[:first.directory_end])
+            second_path.write_bytes(second.data[:second.directory_end])
+            command = ["golden", "extract", "--fixture-id", "synthetic-split", "--revision", "a" * 40,
+                       "--artifact-sha256", "b" * 64, "--out", str(output)]
+            first_args = ["--header", str(first_path), "--file-bytes", str(len(first.data))]
+            second_args = ["--header", str(second_path), "--file-bytes", str(second.data_offset + 64)]
+            with redirect_stdout(StringIO()):
+                self.assertEqual(main(command + second_args), 0)
+                single = json.loads(output.read_text(encoding="utf-8"))
+                self.assertEqual((single["split_index"], single["split_count"]), (1, 2))
+                self.assertIsNone(single["architecture"])
+                self.assertEqual(main(command + second_args + first_args), 0)
+                combined = output.read_text(encoding="utf-8")
+                self.assertEqual(main(command + first_args + second_args), 0)
+                self.assertEqual(combined, output.read_text(encoding="utf-8"))
+            record = json.loads(combined)
+            self.assertEqual(record["architecture"], "synthetic-hybrid")
+            self.assertEqual([(shard["split_index"], shard["data_offset"], shard["file_bytes"], shard["alignment"])
+                              for shard in record["shards"]],
+                             [(0, first.data_offset, len(first.data), 32),
+                              (1, second.data_offset, second.data_offset + 64, 64)])
+            self.assertEqual([shard["tensors"][0]["offset"] for shard in record["shards"]], [0, 0])
+            for arguments, message in ((second_args[:2], "one --file-bytes for each --header"),
+                                       (second_args[:-1] + [str(len(second.data) - 1)], "truncated GGUF tensor"),
+                                       (second_args[:-1] + [str(len(second.data) + 1)], "final alignment"),
+                                       (first_args, "duplicate GGUF split.no")):
+                with self.subTest(message=message), redirect_stderr(StringIO()) as stderr:
+                    with self.assertRaises(SystemExit) as failure:
+                        main(command + first_args + arguments)
+                    self.assertEqual(failure.exception.code, 2)
+                    self.assertIn(message, stderr.getvalue())
+                    self.assertEqual(output.read_text(encoding="utf-8"), combined)

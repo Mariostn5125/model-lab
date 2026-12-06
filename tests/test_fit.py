@@ -131,11 +131,12 @@ class WeightTests(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "row width"):
             tensor_weight(tensor("weight", [2, 128]),
                           storage("weight", "q2_k", block=256, payload=64, overhead=20, plain=False))
-        for kind in ("iq4_nl", "synthetic-unknown"):
+        for kind in ("iq1_s", "synthetic-unknown"):
             with self.assertRaisesRegex(ValidationError, "unsupported tensor storage type"):
                 tensor_weight(tensor("weight", [32]), storage("weight", kind))
-        with self.assertRaisesRegex(ValidationError, "storage layout"):
-            tensor_weight(tensor("weight", [32]), storage("weight", "q4_0"))
+        for kind in ("q4_0", "iq4_nl"):
+            with self.assertRaisesRegex(ValidationError, "storage layout"):
+                tensor_weight(tensor("weight", [32]), storage("weight", kind))
         with self.assertRaisesRegex(ValidationError, "tensor name"):
             tensor_weight(tensor("weight", [32]), storage("other"))
 

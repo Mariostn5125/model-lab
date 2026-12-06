@@ -9,8 +9,17 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from modellab.domain import Model, Quantization, ValidationError
+from modellab.fit import account_weights
 from modellab.metadata import UnresolvedMetadata, load_gguf, normalize_gguf, read_gguf
-from modellab.metadata.gguf import GGUFError, GGUFLimits
+from modellab.metadata.gguf import GGUFError, GGUFLimits, gguf_weight_inventory
+
+
+# Independent expected (elements, stored bytes) for the new block layouts.
+NEW_TYPE_SIZES = {
+    20: (32, 18), 23: (256, 136), 39: (32, 17), 40: (64, 36),
+    143: (128, 28), 144: (128, 34), 145: (128, 26), 146: (128, 30),
+    147: (128, 42), 148: (128, 50), 149: (128, 58),
+}
 
 
 def string(value: str) -> bytes:
@@ -54,7 +63,7 @@ def gguf(entries: list[tuple[str, int, object]],
         sizes = {0: (1, 4), 1: (1, 2), 2: (32, 18), 3: (32, 20),
                  6: (32, 22), 7: (32, 24), 8: (32, 34), 10: (256, 84),
                  11: (256, 110), 12: (256, 144), 13: (256, 176),
-                 14: (256, 210), 15: (256, 292), 30: (1, 2)}
+                 14: (256, 210), 15: (256, 292), 30: (1, 2)} | NEW_TYPE_SIZES
         end = max((offset + prod(shape) // sizes[kind][0] * sizes[kind][1]
                    for _, shape, kind, offset in tensors), default=0)
         if end > 65536:
@@ -101,6 +110,26 @@ class DirectoryOnlyStream(BytesIO):
 
 
 class GGUFMetadataTests(unittest.TestCase):
+    def test_new_storage_layouts_account_without_architecture_geometry(self) -> None:
+        entries = [("general.architecture", 8, "synthetic-hybrid")]
+        for kind, (block, stored) in NEW_TYPE_SIZES.items():
+            with self.subTest(kind=kind):
+                fixture = gguf(entries, [("synthetic.weight", (block * 2, 3), kind, 0)])
+                directory = read_gguf(DirectoryOnlyStream(fixture))
+                tensors, storage = gguf_weight_inventory(directory)
+                weights = account_weights(tensors, storage)
+                self.assertEqual(tensors[0].shape, [3, block * 2])
+                self.assertEqual(storage[0].block_elements, block)
+                self.assertFalse(storage[0].unquantized)
+                self.assertEqual(weights.tensors[0].blocks, 6)
+                self.assertEqual(directory.tensors[0].stored_bytes, 6 * stored)
+                self.assertEqual(weights.total.stored_bytes, 6 * stored)
+                if kind >= 143:
+                    self.assertEqual((storage[0].block_bytes, storage[0].overhead_bytes), (stored, 0))
+                invalid = gguf(entries, [("synthetic.weight", (block - 1, block), kind, 0)])
+                with self.assertRaisesRegex(GGUFError, "row is not divisible"):
+                    read_gguf(DirectoryOnlyStream(invalid))
+
     def test_declared_size_validates_tensor_ranges_but_not_truncated_metadata(self) -> None:
         fixture = dense_file()
         prefix = fixture.data[:fixture.directory_end]
@@ -134,7 +163,7 @@ class GGUFMetadataTests(unittest.TestCase):
                 self.assertEqual(parsed.tensors[0].stored_bytes, expected)
                 _, quantization = normalized(fixture.data)
                 self.assertEqual(quantization.tensors[0].storage_type, storage_type)
-        for kind in (16, 17, 18, 19, 20, 21, 22, 23, 29, 99):
+        for kind in (16, 17, 18, 19, 21, 22, 29, 38, 41, 99, 142, 150):
             with self.subTest(unsupported_kind=kind):
                 fixture = gguf([], [("unsupported", (256,), kind, 0)], payload=False)
                 with self.assertRaisesRegex(GGUFError, "unsupported GGML tensor type"):

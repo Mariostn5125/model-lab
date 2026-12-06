@@ -5,8 +5,8 @@ the available byte count. A caller may declare the full artifact size when only
 its prefix is available. Physical shapes retain GGUF order (fastest axis first).
 Domain Tensor shapes reverse it to logical output/input order.
 
-Supported storage layouts are listed once in GGML_TYPES below. IQ* and other
-types, and nested metadata arrays, fail explicitly. Block spans here validate
+Supported storage layouts are listed below. Unlisted types and nested metadata
+arrays fail explicitly. Block spans here validate
 file ranges; the weight estimator uses the same layouts. A digest of the metadata
 prefix is NOT a digest of the complete artifact or a complete shard set.
 """
@@ -31,7 +31,7 @@ MAX_OFFSET = 2**63 - 1
 # name, elements/block, payload bytes/block, overhead bytes/block, unquantized
 # Payload includes quantized value bit planes; overhead includes scales, minima,
 # and auxiliary sums (Q8_K). The final byte size is payload + overhead.
-GGML_TYPES: dict[int, tuple[str, int, int, int, bool]] = {
+UPSTREAM_GGML_TYPES: dict[int, tuple[str, int, int, int, bool]] = {
     0: ("f32", 1, 4, 0, True),
     1: ("f16", 1, 2, 0, True),
     2: ("q4_0", 32, 16, 2, False),
@@ -45,8 +45,24 @@ GGML_TYPES: dict[int, tuple[str, int, int, int, bool]] = {
     13: ("q5_k", 256, 160, 16, False),  # 176 bytes
     14: ("q6_k", 256, 192, 18, False),  # 210 bytes
     15: ("q8_k", 256, 256, 36, False),  # 292 bytes
+    20: ("iq4_nl", 32, 16, 2, False),
+    23: ("iq4_xs", 256, 128, 8, False),
     30: ("bf16", 1, 2, 0, True),
+    39: ("mxfp4", 32, 16, 1, False),
+    40: ("nvfp4", 64, 32, 4, False),
 }
+# Fork-only Strata / Gyro trellis types. The payload/overhead split is unknown,
+# so the full block size goes in payload and overhead is zero.
+FORK_GGML_TYPES: dict[int, tuple[str, int, int, int, bool]] = {
+    143: ("ptq1_0", 128, 28, 0, False),
+    144: ("tq2_t", 128, 34, 0, False),
+    145: ("tqk6", 128, 26, 0, False),
+    146: ("tqk7", 128, 30, 0, False),
+    147: ("tqp5", 128, 42, 0, False),
+    148: ("tqp6", 128, 50, 0, False),
+    149: ("tqp7", 128, 58, 0, False),
+}
+GGML_TYPES = UPSTREAM_GGML_TYPES | FORK_GGML_TYPES
 _SCALARS = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i",
             6: "f", 7: "B", 10: "Q", 11: "q", 12: "d"}
 
@@ -255,10 +271,21 @@ def load_gguf(path: str | Path, *, limits: GGUFLimits | None = None,
         return read_gguf(stream, limits=limits, declared_file_size=declared_file_size)
 
 
+def reconcile_gguf_size(metadata: GGUFMetadata) -> None:
+    """Require the declared full size to end at the last tensor or its alignment."""
+    if not metadata.tensors:
+        raise GGUFError("size reconciliation requires a nonempty GGUF tensor directory")
+    tensor = max(metadata.tensors, key=lambda item: item.offset)
+    end = tensor.offset + tensor.stored_bytes
+    tail = metadata.file_size - metadata.data_offset - end
+    if tail not in (0, (-end) % metadata.alignment):
+        raise GGUFError("declared file size disagrees with tensor end and final alignment")
+
+
 def _gguf_config(values: dict[str, object], tensors: list[GGUFTensor]) -> dict[str, object]:
     family = values.get("general.architecture")
     if family not in ("llama", "qwen2moe", "qwen3moe"):
-        raise UnresolvedMetadata("unsupported_architecture", "GGUF rules support llama, qwen2moe and qwen3moe")
+        raise UnresolvedMetadata("unsupported_architecture_kv", "no KV or recurrent state rule for this GGUF architecture")
     if not tensors:
         raise UnresolvedMetadata("missing_tensors", "GGUF contains no tensors")
     prefix = str(family) + "."
@@ -340,26 +367,32 @@ def _same_value(left: object, right: object) -> bool:
     return left == right
 
 
-def _assemble_shards(metadata: GGUFMetadata | list[GGUFMetadata], shard_id: str
-                     ) -> tuple[dict[str, object], list[tuple[GGUFTensor, int, str]], str]:
+def gguf_shard_info(shard: GGUFMetadata) -> tuple[int, int]:
+    count = shard.values.get("split.count", 1)
+    index = shard.values.get("split.no", 0 if count == 1 else None)
+    if type(count) is not int or not 1 <= count <= 65535:
+        raise UnresolvedMetadata("incomplete_shards", "invalid GGUF split.count")
+    if type(index) is not int or not 0 <= index < count:
+        raise UnresolvedMetadata("incomplete_shards", "split.no must cover zero-based shard indices")
+    return index, count
+
+
+def assemble_gguf_shards(metadata: GGUFMetadata | list[GGUFMetadata]
+                         ) -> tuple[dict[str, object], list[GGUFMetadata]]:
+    """Validate a complete inventory and return merged metadata and ordered shards."""
     shards = [metadata] if isinstance(metadata, GGUFMetadata) else metadata
     if not isinstance(shards, list) or not shards:
         raise UnresolvedMetadata("incomplete_shards", "at least one GGUF shard is required")
     if len(shards) > 65535:
         raise GGUFError("GGUF shard count exceeds limit")
-    if len(shards) > 1 and shard_id != "shard-0":
-        raise ValidationError("shard_id override is only supported for a single shard")
     indexed: dict[int, GGUFMetadata] = {}
     total_tensors = 0
     for shard in shards:
         if not isinstance(shard, GGUFMetadata):
             raise ValidationError("expected GGUFMetadata for every shard")
-        count = shard.values.get("split.count", 1)
-        if type(count) is not int or count != len(shards):
+        index, count = gguf_shard_info(shard)
+        if count != len(shards):
             raise UnresolvedMetadata("incomplete_shards", "every split.count must match the supplied shard count")
-        index = shard.values.get("split.no", 0 if len(shards) == 1 else None)
-        if type(index) is not int or not 0 <= index < count:
-            raise UnresolvedMetadata("incomplete_shards", "split.no must cover zero-based shard indices")
         if index in indexed:
             raise GGUFError("duplicate GGUF split.no")
         indexed[index] = shard
@@ -369,9 +402,9 @@ def _assemble_shards(metadata: GGUFMetadata | list[GGUFMetadata], shard_id: str
     # Each file was range-checked separately. Offsets are deliberately not joined:
     # they belong to independent files, each with its own alignment and payload.
     values: dict[str, object] = {}
-    sources: list[tuple[GGUFTensor, int, str]] = []
     names: set[str] = set()
-    for index, shard in sorted(indexed.items()):
+    ordered = [shard for _, shard in sorted(indexed.items())]
+    for shard in ordered:
         declared_total = shard.values.get("split.tensors.count")
         if "split.tensors.count" in shard.values and (
                 type(declared_total) is not int or declared_total != total_tensors):
@@ -382,19 +415,36 @@ def _assemble_shards(metadata: GGUFMetadata | list[GGUFMetadata], shard_id: str
             if key in values and not _same_value(values[key], value):
                 raise GGUFError(f"conflicting GGUF shard metadata: {key}")
             values[key] = value
-        source_id = f"shard-{index}" if len(shards) > 1 else shard_id
         for tensor in shard.tensors:
             if tensor.name in names:
                 raise GGUFError("duplicate GGUF tensor name across shards")
             names.add(tensor.name)
-            sources.append((tensor, shard.alignment, source_id))
-    if len(shards) == 1:
-        digest = shards[0].metadata_digest
-    else:
-        # Stable under caller list order; still only a metadata digest.
-        manifest = [(index, shard.metadata_digest) for index, shard in sorted(indexed.items())]
-        digest = sha256(json.dumps(manifest, separators=(",", ":")).encode("utf-8")).hexdigest()
-    return values, sources, digest
+    return values, ordered
+
+
+def _weight_inventory(shards: list[GGUFMetadata], shard_id: str) -> tuple[list[Tensor], list[TensorStorage]]:
+    if len(shards) > 1 and shard_id != "shard-0":
+        raise ValidationError("shard_id override is only supported for a single shard")
+    tensors: list[Tensor] = []
+    storage: list[TensorStorage] = []
+    for index, shard in enumerate(shards):
+        source_id = f"shard-{index}" if len(shards) > 1 else shard_id
+        for descriptor in shard.tensors:
+            tensors.append(Tensor(name=descriptor.name, shape=list(reversed(descriptor.shape)),
+                                  role=_role(descriptor.name), tied_to=None))
+            if descriptor.ggml_type not in GGML_TYPES:
+                raise GGUFError("unsupported GGML tensor type")
+            name, block, payload, overhead, plain = GGML_TYPES[descriptor.ggml_type]
+            storage.append(TensorStorage(tensor_name=descriptor.name, storage_type=name,
+                                         block_elements=block, block_bytes=payload, overhead_bytes=overhead,
+                                         alignment_bytes=shard.alignment, shard_id=source_id, unquantized=plain))
+    return tensors, storage
+
+
+def gguf_weight_inventory(metadata: GGUFMetadata | list[GGUFMetadata]) -> tuple[list[Tensor], list[TensorStorage]]:
+    """Build inputs for account_weights from a complete directory without geometry rules."""
+    _, shards = assemble_gguf_shards(metadata)
+    return _weight_inventory(shards, "shard-0")
 
 
 def normalize_gguf(metadata: GGUFMetadata | list[GGUFMetadata], *, model_id: str, revision: str,
@@ -410,14 +460,19 @@ def normalize_gguf(metadata: GGUFMetadata | list[GGUFMetadata], *, model_id: str
     Missing output weights do not create an extra resident tied tensor. Published
     size fields remain null: an observed file size is not a published reference.
     """
-    values, sources, digest = _assemble_shards(metadata, shard_id)
-    config = _gguf_config(values, [source[0] for source in sources])
+    values, shards = assemble_gguf_shards(metadata)
+    descriptors = [descriptor for shard in shards for descriptor in shard.tensors]
+    config = _gguf_config(values, descriptors)
+    digest = shards[0].metadata_digest
+    if len(shards) > 1:
+        # Stable under caller list order; still only a metadata digest.
+        manifest = [(index, shard.metadata_digest) for index, shard in enumerate(shards)]
+        digest = sha256(json.dumps(manifest, separators=(",", ":")).encode("utf-8")).hexdigest()
     model = normalize_architecture(config, model_id=model_id, revision=revision, metadata_digest=digest)
-    tensors: list[Tensor] = []
-    storage: list[TensorStorage] = []
+    tensors, storage = _weight_inventory(shards, shard_id)
     total = active = 0
-    for descriptor, alignment, source_id in sources:
-        role = _role(descriptor.name)
+    for descriptor, tensor in zip(descriptors, tensors, strict=True):
+        role = tensor.role
         if model.architecture == "qwen3_moe":
             match = re.fullmatch(r"blk\.(\d+)\.attn_([qk])_norm\.weight", descriptor.name)
             if match:
@@ -447,15 +502,6 @@ def normalize_gguf(metadata: GGUFMetadata | list[GGUFMetadata], *, model_id: str
             if model.architecture in ("qwen2_moe", "qwen3_moe") and (role == "unclassified" or "exps" in descriptor.name):
                 raise UnresolvedMetadata("unsupported_tensor_role", "cannot determine expert activation for tensor")
             active += size
-        tensors.append(Tensor(name=descriptor.name, shape=list(reversed(descriptor.shape)),
-                              role=role, tied_to=None))
-        if descriptor.ggml_type not in GGML_TYPES:
-            raise GGUFError("unsupported GGML tensor type")
-        name, block, payload, overhead, plain = GGML_TYPES[descriptor.ggml_type]
-        storage.append(TensorStorage(tensor_name=descriptor.name, storage_type=name,
-                                     block_elements=block, block_bytes=payload, overhead_bytes=overhead,
-                                     alignment_bytes=alignment, shard_id=source_id,
-                                     unquantized=plain))
     model = replace(model, tensors=tensors, total_parameters=total, active_parameters=active)
     quantization = Quantization(schema_version=SCHEMA_VERSION, id=quantization_id, model_id=model_id,
                                 artifact_digest=artifact_digest, revision=artifact_revision,
