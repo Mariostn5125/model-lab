@@ -334,7 +334,7 @@ class ForkTests(unittest.TestCase):
                     with patch('modellab.engines.openai.build_opener',return_value=Transport()), patch.object(LlamaCppAdapter,'_free_port',return_value=23456), patch.object(LlamaCppAdapter,'_health',return_value=True), patch('subprocess.Popen',side_effect=spawn), redirect_stdout(StringIO()):
                         code=main(args)
                     self.assertEqual(code,0)
-                    self.assertEqual(len(requests),2 if suite=='speed' else 12)
+                    self.assertEqual(len(requests), {'speed': 2, 'tools': 60, 'reasoning': 12}[suite])
                     self.assertTrue(all(process.poll() is not None for process in processes))
                     manifest=json.loads((next(destination.iterdir())/'manifest.json').read_text())
                     self.assertEqual(manifest['engine']['family'],engine)

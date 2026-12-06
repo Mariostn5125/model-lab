@@ -22,6 +22,7 @@ from modellab.suites import writing
 Scalar = str | int | float | bool | None
 Number = int | float
 _SUITES = ("speed", "tools", "reasoning", "coding", "writing")
+_SUITE_VERSIONS = (*(name + "-v1" for name in _SUITES), "tools-v2")
 _MANIFEST_NAMES = ("manifest.json", "results.json")
 _MAX_RECORD_BYTES = 16 * 1024**2
 _VERSION = r"b?[0-9]{1,12}(?:\.[0-9]{1,12}){0,3}"
@@ -50,7 +51,7 @@ CSV_FIELDS = (
     *_BUILD_FIELDS, "input_tokens_requested", "context_tokens", "output_tokens", "concurrency", "mtp_mode",
     "prompt_cache", "key_cache_type", "value_cache_type", "kv_cache_dtype", "judge_mode", "judge_sha256",
     "baseline_sha256", "sample_count", "measured_attempts", "warmup_failure_count", *_SPEED_CSV_FIELDS,
-    "end_to_end_ns", "time_to_first_output_ns", "stream_duration_ns", *_SUITE_CSV_FIELDS,
+    "end_to_end_ns", "time_to_first_output_ns", "stream_duration_ns", *_SUITE_CSV_FIELDS, *privacy.TOOL_CATEGORY_UNITS,
 )
 _LIFECYCLE_CODES = tuple(set(privacy.RUN_CODES) | {"isolation_unavailable"})
 _REPRODUCIBILITY_CODES = (
@@ -144,6 +145,7 @@ class Attempt:
     lineage: str
     retry_of: str | None
     suite: str
+    suite_version: str
     status: str
     ended_at: int | None
     reason: str | None
@@ -322,7 +324,7 @@ def _error_counts(value: object) -> dict[str, int]:
     return {key: count for key in sorted(privacy.SPEED_ERRORS) if (count := _integer(values.get(key)))}
 
 
-def _cell(value: object, attempt: str, suite: str) -> Cell:
+def _cell(value: object, attempt: str, suite: str, suite_version: str) -> Cell:
     row = _mapping(value)
     status = privacy.choice(row.get("status"), tuple(item.value for item in ResultStatus))
     if type(row.get("schema_version")) is not int or row["schema_version"] != 1 or row.get("run_id") != attempt or status is None:
@@ -344,7 +346,10 @@ def _cell(value: object, attempt: str, suite: str) -> Cell:
         input_tokens = None
     reason = _reason(row.get("reason_code"))
     hidden = status in ("unsupported", "failed") or reason == "group_suppressed"
-    metrics = _metrics(row.get("metrics"), _SPEED_UNITS if suite == "speed" else _SUITE_UNITS[suite], hidden)
+    units = _SPEED_UNITS if suite == "speed" else _SUITE_UNITS[suite]
+    if suite_version == "tools-v2":
+        units = {**units, **privacy.TOOL_CATEGORY_UNITS}
+    metrics = _metrics(row.get("metrics"), units, hidden)
     cache_placeholder = options.get("cache_types") == "uncontrolled_schema_placeholders"
     speed_diagnostics = suite == "speed" and reason != "group_suppressed"
     failures = _count_option(options.get("failure_count")) if speed_diagnostics else None
@@ -383,15 +388,15 @@ def _load_attempt(directory: Path) -> Attempt | None:
         return None
     except (OSError, ValueError, RecursionError):
         raise ReportError(f"Unable to read stored aggregates for {attempt}.") from None
-    suite_version = privacy.choice(manifest.get("suite"), tuple(name + "-v1" for name in _SUITES))
+    suite_version = privacy.choice(manifest.get("suite"), _SUITE_VERSIONS)
     status = privacy.choice(manifest.get("status"), tuple(item.value for item in RunStatus))
     lineage = _attempt_id(manifest.get("run_group_id", attempt))
     if (type(manifest.get("schema_version")) is not int or manifest["schema_version"] != 1
             or manifest.get("id") != attempt or manifest.get("attempt_id", attempt) != attempt
             or lineage is None or suite_version is None or status is None or not isinstance(raw_cells, list)):
         raise ReportError(f"Invalid manifest or results for {attempt}.")
-    suite = suite_version.removesuffix("-v1")
-    cells = tuple(sorted((_cell(row, attempt, suite) for row in raw_cells),
+    suite = suite_version.rsplit("-", 1)[0]
+    cells = tuple(sorted((_cell(row, attempt, suite, suite_version) for row in raw_cells),
                          key=lambda cell: (cell.input_tokens or 0, privacy.MODES.index(cell.mtp) if cell.mtp else -1, cell.group)))
     if len({cell.group for cell in cells}) != len(cells):
         raise ReportError(f"Duplicate aggregate group for {attempt}.")
@@ -409,7 +414,7 @@ def _load_attempt(directory: Path) -> Attempt | None:
         limitations.append("Server and hardware determinism are unverified.")
     if configuration["judge_mode"] == "self_judged" or any(cell.judge_mode == "self_judged" for cell in cells):
         limitations.append("The candidate model judged its own writing.")
-    return Attempt(attempt, lineage, _attempt_id(manifest.get("retry_of")), suite, status,
+    return Attempt(attempt, lineage, _attempt_id(manifest.get("retry_of")), suite, suite_version, status,
                    _integer(manifest.get("ended_at_ns")), privacy.choice(manifest.get("reason_code"), _LIFECYCLE_CODES),
                    configuration, _budgets(manifest.get("hardware_budgets")),
                    _fit_view(manifest.get("fit"), manifest.get("fit_assumptions")), tuple(limitations), cells)
@@ -483,6 +488,14 @@ def _suite_report(lines: list[str], cell: Cell, suite: str) -> None:
     lines.extend([f"Status **{_markdown(cell.status)}**. Samples {_markdown(cell.samples)}.", ""])
     _table(lines, ("Metric", "Value", "Unit"),
            ((_label(name), cell.metrics[name].value, cell.metrics[name].unit) for name in _SUITE_UNITS[suite] if name in cell.metrics))
+    categories = []
+    for category in privacy.TOOL_CATEGORIES:
+        keys = [f"tools_{category}_{metric}" for metric in privacy.TOOL_CATEGORY_MEASURES]
+        if any(key in cell.metrics for key in keys):
+            categories.append((_label(category), *(cell.metrics[key].value if key in cell.metrics else None for key in keys)))
+    if categories:
+        lines.extend(["### Tool categories", ""])
+        _table(lines, ("Category", "Evaluated", "Passed", "Invalid", "Pass rate"), categories)
 
 
 def _fit_report(lines: list[str], fits: tuple[tuple[str | None, Fit], ...]) -> None:
@@ -505,7 +518,7 @@ def _fit_report(lines: list[str], fits: tuple[tuple[str | None, Fit], ...]) -> N
 
 def render_markdown(run: Attempt) -> str:
     lines = [f"# Run {_markdown(run.id)}", "", "## Configuration", ""]
-    config = [("Suite", run.suite + "-v1"), ("Status", run.status), ("Lineage", run.lineage)]
+    config = [("Suite", run.suite_version), ("Status", run.status), ("Lineage", run.lineage)]
     if run.retry_of:
         config.append(("Retry of", run.retry_of))
     config.extend((_label(key), value) for key, value in run.configuration.items()
@@ -542,7 +555,7 @@ def render_markdown(run: Attempt) -> str:
 def _csv_row(run: Attempt, cell: Cell | None) -> dict[str, Scalar]:
     configuration = run.configuration
     values: dict[str, Scalar] = {
-        "run_group_id": run.lineage, "attempt_id": run.id, "suite": run.suite + "-v1", "run_status": run.status,
+        "run_group_id": run.lineage, "attempt_id": run.id, "suite": run.suite_version, "run_status": run.status,
         "profile_id": configuration["profile_id"], "reason": run.reason,
         **{key: configuration[key] for key in (*_DIGEST_FIELDS, *_BUILD_FIELDS, "kv_cache_dtype", "judge_mode",
                                                "judge_sha256", "baseline_sha256")},

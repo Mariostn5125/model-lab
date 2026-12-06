@@ -537,8 +537,28 @@
   Regression tests use synthetic inputs only. `./check.sh` passed with 286
   tests passing and 44 existing environment-dependent skips.
 
+- `modellab run tools` now defaults to 60 original synthetic v2 cases across
+  11 categories. `--cases suites/data/tools-v1.json` runs the archived
+  12-case comparison. Manifests and reports distinguish `tools-v1` and
+  `tools-v2`, and retry compatibility includes the version.
+- V2 scores exact call counts and function names, validates arguments against
+  the declared schema, and matches calls independently of their order. Numeric
+  tolerances apply only at explicitly declared argument paths and preserve
+  schema types and bounds. Multi-turn cases send prewritten assistant calls
+  and linked tool results as conversation history. The suite never executes
+  a tool.
+- V2 reports publish evaluated, passed, invalid, and pass-rate aggregates by
+  category, with fixed CSV column order. If any private category falls below the
+  minimum evaluated count, the whole breakdown is withheld so a small group's
+  score cannot be recovered from the suite totals. Mock endpoint tests exercise
+  passing and failing outputs for every category.
+- `./check.sh` passed with 292 tests passing and 45 skips due to loopback and
+  Bubblewrap restrictions. The in-memory endpoint tests passed.
+
 ## Next
 
+- Compare strong local models on v2 to measure how well the new cases separate
+  their tool-calling performance.
 - Cross-check the GGML table and reviewed reference identities during
   coordinator review. Add explicit rules and synthetic fixtures before
   supporting additional architectures, storage types or MTP layouts.

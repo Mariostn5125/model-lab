@@ -59,7 +59,7 @@ def _atomic_json(path: Path, value: object) -> None:
 
 
 _SOURCE_ROOT = Path(__file__).resolve().parents[1]
-_SOURCE_ASSETS = ("bin/modellab", "suites/data/reasoning.json", "suites/data/tools.json")
+_SOURCE_ASSETS = ("bin/modellab", "suites/data/reasoning.json", "suites/data/tools.json", "suites/data/tools-v1.json")
 
 
 def _git(root: Path, *args: str) -> bytes | None:
@@ -217,9 +217,11 @@ class RunJournal:
                  speed: SpeedConfig | None = None, output_tokens: int = 256,
                  source: str = "synthetic_builtin", min_count: int | None = None,
                  artifacts: ArtifactDigests = ArtifactDigests(), profile: HardwareProfile | None = None,
-                 wall_clock: Callable[[], int] = time_ns) -> None:
+                 suite_version: int = 1, wall_clock: Callable[[], int] = time_ns) -> None:
         if suite not in privacy.SUITES or (suite == "speed") != (speed is not None):
             raise ValueError("invalid run suite")
+        if type(suite_version) is not int or (suite_version != 1 and (suite != "tools" or suite_version != 2)):
+            raise ValueError("invalid run suite version")
         self.adapter, self.suite, self.wall_clock = adapter, suite, wall_clock
         self.id = "run-" + uuid4().hex
         root = privacy.output_root(runs_directory)
@@ -237,7 +239,7 @@ class RunJournal:
         engine = _engine_manifest(adapter)
         self.manifest: dict[str, object] = {
             "schema_version": 1, "id": self.id, "attempt_id": self.id, "run_group_id": self.id, "retry_of": None,
-            "suite": suite + "-v1", "source": source, "status": "running", "created_at_ns": self.started,
+            "suite": f"{suite}-v{suite_version}", "source": source, "status": "running", "created_at_ns": self.started,
             "started_at_ns": self.started, "ended_at_ns": None, "reason_code": None, "settings": settings,
             "engine": engine, "capabilities": privacy.public_capabilities(adapter.capabilities),
             "profile_id": privacy.public_profile_id(profile.id) if profile is not None else None,
@@ -255,7 +257,7 @@ class RunJournal:
             self.manifest.update(generator=GENERATOR_VERSION, prompt_variation="distinct_leading_words_per_cell_and_sample",
                                  concurrency=1, output_length="max_tokens_cap_exact_usage_checked_when_available")
         else:
-            self.manifest.update(normalization_contract="per-case-v1", min_count=min_count)
+            self.manifest.update(normalization_contract=f"per-case-v{suite_version}", min_count=min_count)
         if retry_of is not None:
             self.manifest.update(run_group_id=self._retry_group(root, retry_of), retry_of=retry_of)
         self.directory = root / self.id

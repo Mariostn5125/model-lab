@@ -70,6 +70,8 @@ class Capabilities:
 class Message:
     role: str
     content: str = field(repr=False)
+    tool_calls: tuple["ToolCall", ...] = field(default=(), repr=False)
+    tool_call_id: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -101,10 +103,7 @@ class GenerationRequest:
             raise ValueError("model is required")
         if not isinstance(self.messages, tuple) or not self.messages:
             raise ValueError("messages are required")
-        for message in self.messages:
-            if (not isinstance(message, Message) or message.role not in ("system", "user", "assistant")
-                    or not isinstance(message.content, str)):
-                raise ValueError("unsupported message structure")
+        self._validate_messages()
         for value in (self.stream, self.require_usage, self.require_phase_timings):
             if type(value) is not bool:
                 raise ValueError("request flags must be booleans")
@@ -131,6 +130,31 @@ class GenerationRequest:
         for value in (self.key_cache_type, self.value_cache_type):
             if value is not None and value not in ("f16", "q8_0", "q4_0"):
                 raise ValueError("invalid cache type")
+
+    def _validate_messages(self) -> None:
+        pending: set[str] = set()
+        seen: set[str] = set()
+        for message in self.messages:
+            if (not isinstance(message, Message) or message.role not in ("system", "user", "assistant", "tool")
+                    or not isinstance(message.content, str) or not isinstance(message.tool_calls, tuple)):
+                raise ValueError("unsupported message structure")
+            if message.role == "tool":
+                if message.tool_calls or not isinstance(message.tool_call_id, str) or message.tool_call_id not in pending:
+                    raise ValueError("tool result must match an outstanding call")
+                pending.remove(message.tool_call_id)
+                continue
+            if pending or message.tool_call_id is not None or (message.tool_calls and message.role != "assistant"):
+                raise ValueError("invalid tool call history")
+            for call in message.tool_calls:
+                if (not isinstance(call, ToolCall) or not isinstance(call.id, str)
+                        or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", call.id) is None or call.id in seen
+                        or not isinstance(call.name, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", call.name) is None
+                        or not isinstance(call.arguments, dict)):
+                    raise ValueError("invalid historical tool call")
+                seen.add(call.id)
+                pending.add(call.id)
+        if pending:
+            raise ValueError("tool call history is missing a result")
 
     def unsupported_features(self, capabilities: Capabilities) -> tuple[Feature, ...]:
         requested = {

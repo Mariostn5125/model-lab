@@ -182,6 +182,30 @@ class PrivateRunTests(unittest.TestCase):
         self.assertEqual(row["metrics"]["failure_count"]["value"], 1)
         self.assert_public_files_clean()
 
+    def test_private_tool_categories_obey_threshold_without_exposing_small_groups(self) -> None:
+        root = self.workspace / "runs"
+        args = self.args(root)
+        args[1] = "tools"
+        tool = {"name": "synthetic_tool", "description": ERROR, "parameters": {"type": "object"}}
+        cases = [{"id": f"synthetic-case-{index}", "prompt": f"{PROMPT} {index}", "tools": [tool],
+                  "expected_calls": [], "category": "irrelevance" if index < 5 else "missing_info"}
+                 for index in range(10)]
+        for count, publish in ((6, False), (10, True)):
+            self.case_file.write_text(json.dumps({"schema_version": 2, "suite": "tools", "cases": cases[:count]}),
+                                      encoding="utf-8")
+            attempt = self.run_cli(args, 0)
+            row, = json.loads((root / attempt / "results.json").read_text())
+            self.assertEqual(row["sample_count"], count)
+            self.assertEqual(row["metrics"]["pass_rate"]["value"], 1)
+            category_metrics = row["metrics"].keys() & privacy.TOOL_CATEGORY_UNITS.keys()
+            if publish:
+                self.assertEqual(len(category_metrics), 8)
+                self.assertEqual(row["metrics"]["tools_irrelevance_passed_count"]["value"], 5)
+                self.assertEqual(row["metrics"]["tools_missing_info_passed_count"]["value"], 5)
+            else:
+                self.assertFalse(category_metrics)
+            self.assert_public_files_clean()
+
     def test_cancelled_runs_clean_scratch_and_report_once_per_lineage(self) -> None:
         root = self.workspace / "runs"
         args = self.args(root)

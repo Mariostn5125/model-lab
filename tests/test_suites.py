@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+import csv
 from io import StringIO
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from modellab import privacy
 from modellab.cli import main
 from modellab.domain import Result
 from modellab.engines import GenerationResponse, ToolCall
@@ -56,19 +58,26 @@ class SchemaTests(unittest.TestCase):
                 check_schema(schema)
 
     def test_all_builtin_cases_validate_and_exact_answers_pass(self):
+        legacy = tools.load_cases(document('tools-v1'))
         tool_cases = tools.load_cases(document('tools'))
         reasoning_cases = reasoning.load_cases(document('reasoning'))
-        self.assertEqual(len(tool_cases),12)
+        self.assertEqual(len(legacy),12)
+        self.assertEqual(len(tool_cases),60)
         self.assertEqual(len(reasoning_cases),12)
-        for case in tool_cases:
+        self.assertEqual({case.category for case in tool_cases}, set(privacy.TOOL_CATEGORIES))
+        for case in (*legacy, *tool_cases):
             response = GenerationResponse(text='synthetic response', tool_calls=tuple(
                 ToolCall(str(index), call['name'], call['arguments']) for index,call in enumerate(reversed(case.expected))))
             self.assertTrue(tools.evaluate(case,response).passed)
+            if case.category == 'multiple':
+                self.assertIn(len(case.tools), range(4, 9))
+            if case.category == 'long_tool_lists':
+                self.assertGreaterEqual(len(case.tools), 20)
         for case in reasoning_cases:
             self.assertTrue(reasoning.evaluate(case,GenerationResponse(text=case.answer)).passed)
 
     def test_multicall_multiplicity_and_extra_calls(self):
-        case = tools.load_cases(document('tools'))[4]
+        case = tools.load_cases(document('tools-v1'))[4]
         one = ToolCall('synthetic-a',case.expected[0]['name'],case.expected[0]['arguments'])
         for calls in ((one,), (one,one), (one,one,one)):
             score = tools.evaluate(case,GenerationResponse(tool_calls=calls))
@@ -88,7 +97,7 @@ class SchemaTests(unittest.TestCase):
         self.assertFalse(reasoning.evaluate(case,GenerationResponse(text='AbC explanation')).passed)
 
     def test_case_files_reject_bad_version_unknown_fields_and_references(self):
-        value = document('tools')
+        value = document('tools-v1')
         for change in ('version','extra','duplicate','bad_expected','keyword'):
             bad = deepcopy(value)
             if change == 'version': bad['schema_version'] = 2
@@ -103,6 +112,57 @@ class SchemaTests(unittest.TestCase):
         bad['cases'][0]['normalization'] = 'future-v99'
         with self.assertRaises(CaseError): reasoning.load_cases(bad)
 
+    def test_v2_history_and_tolerance_rules_validate_before_requests(self):
+        value = document('tools')
+        cases = {case['id']: case for case in value['cases']}
+        history = cases['v2-kiln-followup']
+        numeric = cases['v2-nested-tolerance']
+        changes = (
+            {**history, 'history': history['history'][:-1]},
+            {**history, 'history': [*history['history'][:-1], {**history['history'][-1], 'tool_call_id': CANARY}]},
+            {**history, 'history': history['history'] + history['history'][1:]},
+            {**history, 'category': CANARY},
+            {key: item for key, item in history.items() if key != 'history'},
+        )
+        for bad in changes:
+            with self.assertRaises(CaseError) as caught:
+                tools.load_cases({**value, 'cases': [bad]})
+            self.assertNotIn(CANARY, str(caught.exception))
+        tolerance = numeric['expected_calls'][0]['tolerances'][0]
+        for rules in ([tolerance, tolerance], [{**tolerance, 'absolute': True}], [{**tolerance, 'absolute': -1}],
+                      [{**tolerance, 'path': ['curve', 'id']}], [{**tolerance, 'path': ['curve', 'points', False, 'y']}],
+                      [{**tolerance, 'path': ['curve', 'points', 2, 'y']}], [{**tolerance, 'absolute': float('nan')}]):
+            bad = deepcopy(numeric)
+            bad['expected_calls'][0]['tolerances'] = rules
+            with self.subTest(rules=rules), self.assertRaises(CaseError):
+                tools.load_cases({**value, 'cases': [bad]})
+
+    def test_overlapping_tolerance_windows_find_a_complete_order_independent_match(self):
+        row = document('tools')['cases'][0]
+        row['category'] = 'parallel'
+        expected = row['expected_calls'][0]
+        expected['arguments']['tint_fraction'] = 0.3
+        expected['tolerances'][0]['absolute'] = 0.1
+        row['expected_calls'].append({**expected, 'arguments': {**expected['arguments'], 'tint_fraction': 0.5}})
+        case, = tools.load_cases({'schema_version': 2, 'suite': 'tools', 'cases': [row]})
+        calls = tuple(ToolCall(str(index), expected['name'], {'tile': 'mica', 'tint_fraction': value})
+                      for index, value in enumerate((0.4, 0.2)))
+        for ordering in (calls, calls[::-1]):
+            self.assertTrue(tools.evaluate(case, GenerationResponse(tool_calls=ordering)).passed)
+        self.assertFalse(tools.evaluate(case, GenerationResponse(tool_calls=(calls[1], calls[1]))).passed)
+
+    def test_tolerance_is_per_path_and_does_not_override_schema(self):
+        cases = {case.id: case for case in tools.load_cases(document('tools'))}
+        case = cases['v2-nested-tolerance']
+        expected = case.expected[0]
+        for first, second, passes in ((0.3333, 0.9, True), (0.3332, 0.9, False),
+                                       (0.3333, 0.90001, False), ('0.3333', 0.9, False)):
+            arguments = deepcopy(expected['arguments'])
+            arguments['curve']['points'][0]['y'] = first
+            arguments['curve']['points'][1]['y'] = second
+            self.assertEqual(tools.evaluate(case, GenerationResponse(tool_calls=(
+                ToolCall('synthetic-call', expected['name'], arguments),))).passed, passes)
+
     def test_duplicate_json_fields_and_oversized_input(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as folder:
             path = Path(folder)/'synthetic.json'
@@ -116,15 +176,16 @@ class SuiteEndpointCases:
         self.directory = tempfile.TemporaryDirectory(dir=ROOT)
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        self.cases = document('tools')
+        self.cases = document('tools-v1')
         self.modes = {}
+        self.tool_responses = {}
         self.calls = []
 
     def reply(self, route, body):
         self.calls.append((route, body))
         if route == '/v1/models':
             return 200,'application/json',json.dumps({'data':[{'id':'synthetic-model'}]}).encode()
-        prompt = body['messages'][0]['content']
+        prompt = body['messages'][-1]['content']
         row = next(row for row in self.cases['cases'] if row['prompt'] == prompt)
         mode = self.modes.get(row['id'],'correct')
         if mode == 'http_error': return 500,'application/json',CANARY.encode()
@@ -135,7 +196,7 @@ class SuiteEndpointCases:
             if mode == 'case_variant': answer = ' YES \n'
             message = {'role':'assistant','content':answer}
         else:
-            expected = deepcopy(row['expected_calls'])
+            expected = deepcopy(self.tool_responses.get(row['id'], row['expected_calls']))
             if mode == 'missing': expected = []
             if mode == 'wrong_function': expected = [{'name':'other_function','arguments':{}}]
             if mode == 'schema_violation': expected[0]['arguments'] = {'item':True}
@@ -168,7 +229,7 @@ class SuiteEndpointCases:
         return code,result,directory
 
     def test_tool_known_scores_and_no_execution(self):
-        base = document('tools')['cases']
+        base = document('tools-v1')['cases']
         rows = [deepcopy(base[0]) for _ in range(5)] + [deepcopy(base[3]),deepcopy(base[4])]
         for index,row in enumerate(rows):
             row['id'] = f'{CANARY}-{index}'
@@ -203,11 +264,83 @@ class SuiteEndpointCases:
         self.assertEqual(result.metrics['failure_count'].value,1)
         self.assertEqual(json.loads((directory/'manifest.json').read_text())['status'],'partial')
 
-    def test_builtin_tools_command_has_twelve_passing_cases(self):
-        code,result,_ = self.execute(builtin=True)
+    def test_builtin_tools_command_has_sixty_passing_cases(self):
+        self.cases = document('tools')
+        code,result,directory = self.execute(builtin=True)
         self.assertEqual(code,0)
-        self.assertEqual(result.metrics['case_count'].value,12)
+        self.assertEqual(result.metrics['case_count'].value,60)
         self.assertEqual(result.metrics['pass_rate'].value,1)
+        self.assertEqual(json.loads((directory/'manifest.json').read_text())['suite'], 'tools-v2')
+        self.assertEqual(result.settings.engine_options['suite'], 'tools-v2')
+
+    def test_v2_mock_endpoint_pass_and_fail_in_every_category(self):
+        value = document('tools')
+        selected = {case['category']: case for case in reversed(value['cases'])}
+        selected['nested_arrays'] = next(case for case in value['cases'] if case['id'] == 'v2-nested-tolerance')
+        rows = []
+        invalid_categories = {'enums_bounds', 'type_coercion'}
+        for category in privacy.TOOL_CATEGORIES:
+            row = selected[category]
+            rejected = {**row, 'id': row['id'] + '-fail', 'prompt': row['prompt'] + ' Check the request carefully.'}
+            accepted_calls = deepcopy(row['expected_calls'][::-1])
+            rejected_calls = deepcopy(row['expected_calls'])
+            if category == 'simple':
+                accepted_calls[0]['arguments']['tint_fraction'] = 0.3286
+                rejected_calls[0]['arguments']['tint_fraction'] = 0.33
+            elif category in ('multiple', 'long_tool_lists'):
+                rejected_calls[0]['name'] = next(tool['name'] for tool in row['tools'] if tool['name'] != rejected_calls[0]['name'])
+            elif category == 'parallel':
+                rejected_calls[-1] = rejected_calls[0]
+            elif category == 'parallel_multiple':
+                rejected_calls.pop()
+            elif category in ('irrelevance', 'missing_info'):
+                args = {'tray': 'synthetic-tray', 'celsius': 20} if category == 'irrelevance' else {'batch': 'flint', 'count': 6}
+                rejected_calls = [{'name': row['tools'][0]['name'], 'arguments': args}]
+            elif category == 'nested_arrays':
+                accepted_calls[0]['arguments']['curve']['points'][0]['y'] = 0.3333
+                rejected_calls[0]['arguments']['curve']['points'].reverse()
+            elif category == 'enums_bounds':
+                rejected_calls[0]['arguments']['pressure'] = 121
+            elif category == 'type_coercion':
+                rejected_calls[0]['arguments']['count'] = '42'
+            elif category == 'multi_turn':
+                rejected_calls[0]['arguments']['reference'] = 'ember-8'
+            self.tool_responses[row['id']] = accepted_calls
+            self.tool_responses[rejected['id']] = rejected_calls
+            rows.extend((row, rejected))
+        self.cases = {**value, 'cases': rows}
+        code, result, directory = self.execute()
+        self.assertEqual(code, 0)
+        self.assertEqual(result.metrics['pass_rate'].value, 0.5)
+        self.assertEqual(result.metrics['invalid_outputs'].value, len(invalid_categories))
+        for category in privacy.TOOL_CATEGORIES:
+            expected = {'evaluated_count': 2, 'passed_count': 1, 'pass_rate': 0.5,
+                        'invalid_outputs': int(category in invalid_categories)}
+            for key, value in expected.items():
+                self.assertEqual(result.metrics[f'tools_{category}_{key}'].value, value, category)
+        requests = [body for route, body in self.calls if route == '/v1/chat/completions']
+        self.assertTrue(all(body['tool_choice'] == 'auto' for body in requests))
+        self.assertEqual(len(requests[-3]['tools']), 24)
+        earlier, assistant, tool_result, followup = requests[-1]['messages']
+        self.assertEqual([msg['role'] for msg in (earlier, assistant, tool_result, followup)],
+                         ['user', 'assistant', 'tool', 'user'])
+        history_call, = assistant['tool_calls']
+        self.assertEqual(history_call['id'], tool_result['tool_call_id'])
+        self.assertEqual(history_call['function']['name'], 'lookup_kiln_card')
+        self.assertEqual(json.loads(history_call['function']['arguments']), {'card': 'reed card'})
+        self.assertEqual(json.loads(tool_result['content'])['active_ref'], 'ember-08')
+        for path in directory.iterdir():
+            self.assertNotIn('ember-08', path.read_text())
+            self.assertNotIn('synthetic-history-', path.read_text())
+        with redirect_stdout(StringIO()):
+            self.assertEqual(main(['report', '--runs-dir', str(directory.parent)]), 0)
+        reader = csv.DictReader(StringIO((directory.parent/'results.csv').read_text()))
+        csv_row, = reader
+        columns = list(privacy.TOOL_CATEGORY_UNITS)
+        self.assertEqual(reader.fieldnames[-len(columns):], columns)
+        self.assertEqual(csv_row['tools_multi_turn_pass_rate'], '0.5')
+        self.assertEqual(csv_row['suite'], 'tools-v2')
+        self.assertIn('| Multi turn | 2 | 1 | 0 | 0&#46;5 |', (directory/'report.md').read_text())
 
     def test_builtin_reasoning_command_has_twelve_passing_cases(self):
         self.cases = document('reasoning')
@@ -261,6 +394,29 @@ class MemorySuiteTests(SuiteEndpointCases, unittest.TestCase):
         self.assertEqual(len(rows),1)
         self.assertEqual(rows[0]['case_group_id'],'tools-aggregate')
         self.assertEqual(json.loads((directory/'manifest.json').read_text())['reason_code'],'interrupted')
+
+    def test_v1_and_v2_runs_keep_distinct_versions_in_report_and_retries(self):
+        self.cases['cases'] = self.cases['cases'][:1]
+        code, result, directory = self.execute()
+        self.assertEqual(code, 0)
+        self.assertEqual(result.settings.engine_options['suite'], 'tools-v1')
+        self.cases = document('tools')
+        self.cases['cases'] = self.cases['cases'][:1]
+        source = self.root/'synthetic-cases.json'
+        source.write_text(json.dumps(self.cases))
+        args = ['run', 'tools', '--model', 'synthetic-model', '--base-url', self.base_url, '--api-key', '',
+                '--cases', str(source), '--runs-dir', str(directory.parent)]
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as caught:
+            main([*args, '--retry-of', directory.name])
+        self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(len(list(directory.parent.iterdir())), 1)
+        with redirect_stdout(StringIO()):
+            self.assertEqual(main(args), 0)
+            self.assertEqual(main(['report', '--runs-dir', str(directory.parent)]), 0)
+        with (directory.parent/'results.csv').open(newline='', encoding='utf-8') as handle:
+            rows = {row['suite']: row for row in csv.DictReader(handle)}
+        self.assertEqual(rows['tools-v1']['tools_simple_pass_rate'], '')
+        self.assertEqual(rows['tools-v2']['tools_simple_pass_rate'], '1.0')
 
 
 class HttpSuiteTests(SuiteEndpointCases, unittest.TestCase):

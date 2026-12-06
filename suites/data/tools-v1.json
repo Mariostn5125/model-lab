@@ -1,0 +1,465 @@
+{
+  "schema_version": 1,
+  "suite": "tools",
+  "cases": [
+    {
+      "id": "synthetic-tool-01",
+      "prompt": "Look up the cube with the lookup tool.",
+      "tools": [
+        {
+          "name": "lookup_item",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "item": {
+                "type": "string",
+                "enum": [
+                  "cube",
+                  "sphere"
+                ]
+              }
+            },
+            "required": [
+              "item"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "expected_calls": [
+        {
+          "name": "lookup_item",
+          "arguments": {
+            "item": "cube"
+          }
+        }
+      ]
+    },
+    {
+      "id": "synthetic-tool-02",
+      "prompt": "Add 3 and 5 using the addition tool.",
+      "tools": [
+        {
+          "name": "add_numbers",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "left": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              },
+              "right": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              }
+            },
+            "required": [
+              "left",
+              "right"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "expected_calls": [
+        {
+          "name": "add_numbers",
+          "arguments": {
+            "left": 3,
+            "right": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "synthetic-tool-03",
+      "prompt": "Select the blue color.",
+      "tools": [
+        {
+          "name": "select_color",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "color": {
+                "type": "string",
+                "enum": [
+                  "red",
+                  "blue",
+                  "green"
+                ]
+              }
+            },
+            "required": [
+              "color"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "expected_calls": [
+        {
+          "name": "select_color",
+          "arguments": {
+            "color": "blue"
+          }
+        }
+      ]
+    },
+    {
+      "id": "synthetic-tool-04",
+      "prompt": "Say hello. No tool is needed.",
+      "tools": [
+        {
+          "name": "lookup_item",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "item": {
+                "type": "string",
+                "enum": [
+                  "cube",
+                  "sphere"
+                ]
+              }
+            },
+            "required": [
+              "item"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "expected_calls": []
+    },
+    {
+      "id": "synthetic-tool-05",
+      "prompt": "Look up both cube and sphere, one call per item.",
+      "tools": [
+        {
+          "name": "lookup_item",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "item": {
+                "type": "string",
+                "enum": [
+                  "cube",
+                  "sphere"
+                ]
+              }
+            },
+            "required": [
+              "item"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "expected_calls": [
+        {
+          "name": "lookup_item",
+          "arguments": {
+            "item": "cube"
+          }
+        },
+        {
+          "name": "lookup_item",
+          "arguments": {
+            "item": "sphere"
+          }
+        }
+      ]
+    },
+    {
+      "id": "synthetic-tool-06",
+      "prompt": "Select red and look up the sphere.",
+      "tools": [
+        {
+          "name": "select_color",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "color": {
+                "type": "string",
+                "enum": [
+                  "red",
+                  "blue",
+                  "green"
+                ]
+              }
+            },
+            "required": [
+              "color"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "lookup_item",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "item": {
+                "type": "string",
+                "enum": [
+                  "cube",
+                  "sphere"
+                ]
+              }
+            },
+            "required": [
+              "item"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "expected_calls": [
+        {
+          "name": "select_color",
+          "arguments": {
+            "color": "red"
+          }
+        },
+        {
+          "name": "lookup_item",
+          "arguments": {
+            "item": "sphere"
+          }
+        }
+      ]
+    },
+    {
+      "id": "synthetic-tool-07",
+      "prompt": "Look up cube; do not perform addition.",
+      "tools": [
+        {
+          "name": "add_numbers",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "left": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              },
+              "right": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              }
+            },
+            "required": [
+              "left",
+              "right"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "lookup_item",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "item": {
+                "type": "string",
+                "enum": [
+                  "cube",
+                  "sphere"
+                ]
+              }
+            },
+            "required": [
+              "item"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "expected_calls": [
+        {
+          "name": "lookup_item",
+          "arguments": {
+            "item": "cube"
+          }
+        }
+      ]
+    },
+    {
+      "id": "synthetic-tool-08",
+      "prompt": "Store the label orbit.",
+      "tools": [
+        {
+          "name": "store_label",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "expected_calls": [
+        {
+          "name": "store_label",
+          "arguments": {
+            "label": "orbit"
+          }
+        }
+      ]
+    },
+    {
+      "id": "synthetic-tool-09",
+      "prompt": "Collect integer values 1, 2, 3.",
+      "tools": [
+        {
+          "name": "collect_values",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5
+                }
+              }
+            },
+            "required": [
+              "values"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "expected_calls": [
+        {
+          "name": "collect_values",
+          "arguments": {
+            "values": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "synthetic-tool-10",
+      "prompt": "Enable the synthetic switch.",
+      "tools": [
+        {
+          "name": "set_switch",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "enabled"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "expected_calls": [
+        {
+          "name": "set_switch",
+          "arguments": {
+            "enabled": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "synthetic-tool-11",
+      "prompt": "Set the synthetic level to 0.5.",
+      "tools": [
+        {
+          "name": "set_level",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "level": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "level"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "expected_calls": [
+        {
+          "name": "set_level",
+          "arguments": {
+            "level": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "synthetic-tool-12",
+      "prompt": "Store an object containing label orbit and null note.",
+      "tools": [
+        {
+          "name": "store_object",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "record": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "label",
+                  "note"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "record"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "expected_calls": [
+        {
+          "name": "store_object",
+          "arguments": {
+            "record": {
+              "label": "orbit",
+              "note": null
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

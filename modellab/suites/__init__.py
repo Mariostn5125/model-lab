@@ -54,13 +54,15 @@ def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Pat
     scratch = privacy.scratch_path(scratch_dir) if scratch_dir is not None else None
     document, dataset_sha256 = read_json_document(path, private=private)
     cases = module.load_cases(document)
+    version = document["schema_version"]
     source = "private" if private else "synthetic_file" if cases_path is not None else "synthetic_builtin"
     malformed = {ErrorCode.MALFORMED_JSON, ErrorCode.MALFORMED_RESPONSE, ErrorCode.RESPONSE_TOO_LARGE}
 
     with ExitStack() as stack:
         replay = stack.enter_context(privacy.scratch_replay(scratch)) if scratch is not None else None
         journal = RunJournal(adapter, suite, runs_directory=runs_directory, retry_of=retry_of, artifacts=artifacts,
-                             output_tokens=output_tokens, source=source, min_count=min_count if private else None, profile=profile)
+                             output_tokens=output_tokens, source=source, min_count=min_count if private else None,
+                             profile=profile, suite_version=version)
 
         def work() -> str | None:
             if replay is not None:
@@ -74,7 +76,8 @@ def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Pat
             reason = None
             try:
                 for case in cases:
-                    request = GenerationRequest(model=model, messages=(Message("user", case.prompt),), max_tokens=output_tokens,
+                    history = case.history if suite == "tools" else ()
+                    request = GenerationRequest(model=model, messages=(*history, Message("user", case.prompt)), max_tokens=output_tokens,
                                                 temperature=0, tools=case.tools if suite == "tools" else (),
                                                 tool_choice="auto" if suite == "tools" else None)
                     try:
@@ -104,7 +107,7 @@ def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Pat
 
             settings = ExperimentSettings(context_tokens=1, output_tokens=output_tokens, concurrency=1,
                                           key_cache_type=CacheType.F16, value_cache_type=CacheType.F16, mtp_enabled=False,
-                                          engine_options={"suite": suite + "-v1", "context_tokens": "unmeasured_schema_placeholder",
+                                          engine_options={"suite": f"{suite}-v{version}", "context_tokens": "unmeasured_schema_placeholder",
                                                           "cache_types": "uncontrolled_schema_placeholders", "mtp_mode": "uncontrolled"})
             suppressed = private and evaluated < min_count
             if suppressed:
@@ -125,6 +128,8 @@ def run_suite(adapter: EngineAdapter, model: str, suite: str, *, cases_path: Pat
                                                  uncertainty=None)
                         for name in privacy.TOOL_COMPONENTS
                     })
+                    if version == 2:
+                        metrics.update(tools.category_metrics(cases, observations, min_count=min_count if private else None))
             identifier = journal.id + "-aggregate"
             result = Result(schema_version=1, id=identifier, run_id=journal.id, case_group_id=suite + "-aggregate",
                             settings=settings, status=ResultStatus.PARTIAL if reason else ResultStatus.COMPLETE,

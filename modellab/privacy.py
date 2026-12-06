@@ -28,6 +28,15 @@ SUITES = ("speed", "reasoning", "tools")
 SUITE_COUNTS = ("case_count", "evaluated_count", "passed_count", "wrong_count", "invalid_outputs",
                 "failure_count", "unsupported_count", "unattempted_count")
 TOOL_COMPONENTS = ("function_choice", "required_calls", "arguments_valid", "arguments_match")
+TOOL_CATEGORIES = ("simple", "multiple", "parallel", "parallel_multiple", "irrelevance", "missing_info",
+                   "nested_arrays", "enums_bounds", "type_coercion", "long_tool_lists", "multi_turn")
+TOOL_CATEGORY_MEASURES = {"evaluated_count": "count", "passed_count": "count", "invalid_outputs": "count",
+                          "pass_rate": "fraction"}
+TOOL_CATEGORY_UNITS = {
+    f"tools_{category}_{metric}": unit
+    for category in TOOL_CATEGORIES
+    for metric, unit in TOOL_CATEGORY_MEASURES.items()
+}
 RUN_CODES = {"interrupted", "runner_error", "incomplete_suite", "incomplete_matrix"}
 SPEED_ERRORS = {code.value for code in ErrorCode} | {
     "observed_input_exceeds_context_reserve", "input_length_mismatch", "output_length_mismatch",
@@ -228,7 +237,7 @@ _OPTION_VALUES = {
     "spread": ("max_minus_min",),
     "median_integer_rounding": ("half_up",),
     "context_tokens": ("unmeasured_schema_placeholder",),
-    "suite": ("tools-v1", "reasoning-v1"),
+    "suite": ("tools-v1", "tools-v2", "reasoning-v1"),
 }
 
 
@@ -284,6 +293,8 @@ def public_result(result: Result, run_id: str, suite: str) -> Result:
         units = {**dict.fromkeys(SUITE_COUNTS, "count"), "pass_rate": "fraction"}
         if suite == "tools":
             units.update({name + "_passed": "count" for name in TOOL_COMPONENTS})
+            if options.get("suite") == "tools-v2":
+                units.update(TOOL_CATEGORY_UNITS)
         identifier, group = run_id + "-aggregate", suite + "-aggregate"
     reason = _result_reason(result.reason_code)
     if result.status in (ResultStatus.FAILED, ResultStatus.UNSUPPORTED) and reason is None:

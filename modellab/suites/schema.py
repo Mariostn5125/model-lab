@@ -76,9 +76,9 @@ def text(value: object, maximum: int = 65536) -> str:
     return value
 
 
-def cases_document(value: object, suite: str) -> list[object]:
+def cases_document(value: object, suite: str, *, versions: tuple[int, ...] = (1,)) -> list[object]:
     document = fields(value, {"schema_version", "suite", "cases"})
-    if type(document["schema_version"]) is not int or document["schema_version"] != 1 or document["suite"] != suite:
+    if type(document["schema_version"]) is not int or document["schema_version"] not in versions or document["suite"] != suite:
         raise CaseError("unsupported case schema version or suite")
     rows = document["cases"]
     if not isinstance(rows, list) or not 1 <= len(rows) <= 1000:

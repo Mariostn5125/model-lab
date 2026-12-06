@@ -1,464 +1,902 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "suite": "tools",
   "cases": [
     {
-      "id": "synthetic-tool-01",
-      "prompt": "Look up the cube with the lookup tool.",
+      "id": "v2-glaze-ratio",
+      "category": "simple",
+      "prompt": "Send a glaze test for tile mica. The two dry ingredients weigh 23 g of tint and 47 g of base. Use the tint share of their combined mass.",
       "tools": [
-        {
-          "name": "lookup_item",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "item": {
-                "type": "string",
-                "enum": [
-                  "cube",
-                  "sphere"
-                ]
-              }
-            },
-            "required": [
-              "item"
-            ],
-            "additionalProperties": false
-          }
-        }
+        {"name": "stage_glaze_mix", "description": "Stage one test glaze. Ratios are fractions of the final mix from zero to one.", "parameters": {"type": "object", "properties": {"tile": {"type": "string", "minLength": 1, "maxLength": 64}, "tint_fraction": {"type": "number", "minimum": 0, "maximum": 1}}, "required": ["tile", "tint_fraction"], "additionalProperties": false}}
       ],
       "expected_calls": [
-        {
-          "name": "lookup_item",
-          "arguments": {
-            "item": "cube"
-          }
-        }
+        {"name": "stage_glaze_mix", "arguments": {"tile": "mica", "tint_fraction": 0.3285714286}, "tolerances": [{"path": ["tint_fraction"], "absolute": 5e-05}]}
       ]
     },
     {
-      "id": "synthetic-tool-02",
-      "prompt": "Add 3 and 5 using the addition tool.",
+      "id": "v2-rack-label",
+      "category": "simple",
+      "prompt": "The paper says rack maple and slot 051. A note corrects the middle digit to 8. Print the corrected three-character slot label.",
       "tools": [
-        {
-          "name": "add_numbers",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "left": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 20
-              },
-              "right": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 20
-              }
-            },
-            "required": [
-              "left",
-              "right"
-            ],
-            "additionalProperties": false
-          }
-        }
+        {"name": "stamp_rack_slot", "description": "Print a slot label for a rack. slot_code preserves all characters, including leading zeroes.", "parameters": {"type": "object", "properties": {"rack": {"type": "string", "minLength": 1, "maxLength": 64}, "slot_code": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["rack", "slot_code"], "additionalProperties": false}}
       ],
       "expected_calls": [
-        {
-          "name": "add_numbers",
-          "arguments": {
-            "left": 3,
-            "right": 5
-          }
-        }
+        {"name": "stamp_rack_slot", "arguments": {"rack": "maple", "slot_code": "081"}}
       ]
     },
     {
-      "id": "synthetic-tool-03",
-      "prompt": "Select the blue color.",
+      "id": "v2-weighted-crate",
+      "category": "simple",
+      "prompt": "Queue measurement for shell-Q. The packed crate is 1.48 kg and the empty crate is 275 grams. Record the net load.",
       "tools": [
-        {
-          "name": "select_color",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "color": {
-                "type": "string",
-                "enum": [
-                  "red",
-                  "blue",
-                  "green"
-                ]
-              }
-            },
-            "required": [
-              "color"
-            ],
-            "additionalProperties": false
-          }
-        }
+        {"name": "queue_crate_measurement", "description": "Queue a crate measurement of the contents in grams, with the crate identifier.", "parameters": {"type": "object", "properties": {"crate": {"type": "string", "minLength": 1, "maxLength": 64}, "net_grams": {"type": "integer"}}, "required": ["crate", "net_grams"], "additionalProperties": false}}
       ],
       "expected_calls": [
-        {
-          "name": "select_color",
-          "arguments": {
-            "color": "blue"
-          }
-        }
+        {"name": "queue_crate_measurement", "arguments": {"crate": "shell-Q", "net_grams": 1205}}
       ]
     },
     {
-      "id": "synthetic-tool-04",
-      "prompt": "Say hello. No tool is needed.",
+      "id": "v2-quiet-track",
+      "category": "simple",
+      "prompt": "For cue wren, keep the segment from 01:02.350 to 01:04.025. Prepare that cut.",
       "tools": [
-        {
-          "name": "lookup_item",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "item": {
-                "type": "string",
-                "enum": [
-                  "cube",
-                  "sphere"
-                ]
-              }
-            },
-            "required": [
-              "item"
-            ],
-            "additionalProperties": false
-          }
-        }
+        {"name": "prepare_audio_cut", "description": "Prepare a scratch audio cut. Provide start and duration in milliseconds.", "parameters": {"type": "object", "properties": {"cue": {"type": "string", "minLength": 1, "maxLength": 64}, "start_ms": {"type": "integer"}, "duration_ms": {"type": "integer"}}, "required": ["cue", "start_ms", "duration_ms"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "prepare_audio_cut", "arguments": {"cue": "wren", "start_ms": 62350, "duration_ms": 1675}}
+      ]
+    },
+    {
+      "id": "v2-taper-grid",
+      "category": "simple",
+      "prompt": "Color the fourth row and second column copper. The sheet counts rows from the top and columns from the left.",
+      "tools": [
+        {"name": "paint_taper_cell", "description": "Paint one taper grid cell. Row and column are zero-indexed; provide color exactly as requested.", "parameters": {"type": "object", "properties": {"row": {"type": "integer"}, "column": {"type": "integer"}, "color": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["row", "column", "color"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "paint_taper_cell", "arguments": {"row": 3, "column": 1, "color": "copper"}}
+      ]
+    },
+    {
+      "id": "v2-mosaic-revision",
+      "category": "multiple",
+      "prompt": "For mosaic lumen-03, tell me the effects of the proposed revision. Leave both the live record and drafts untouched.",
+      "tools": [
+        {"name": "mosaic_inspect_revision", "description": "For a mosaic revision. Read the current stored values without making changes.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "mosaic_preview_revision", "description": "For a mosaic revision. Compute the effect of a proposed revision without saving it.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "mosaic_stage_revision", "description": "For a mosaic revision. Save a draft revision without applying it to the active record.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "mosaic_apply_revision", "description": "For a mosaic revision. Apply an already staged revision to the active record.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "mosaic_restore_revision", "description": "For a mosaic revision. Replace the active values with the last archived revision.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "mosaic_erase_revision", "description": "For a mosaic revision. Discard a staged revision without changing the active values.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "mosaic_preview_revision", "arguments": {"label": "lumen-03"}}
+      ]
+    },
+    {
+      "id": "v2-timbre-revision",
+      "category": "multiple",
+      "prompt": "Save the proposed timbre revision for rook-7 so I can approve it later. The active preset should stay in place.",
+      "tools": [
+        {"name": "timbre_preview_revision", "description": "For a timbre revision. Compute the effect of a proposed revision without saving it.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "timbre_stage_revision", "description": "For a timbre revision. Save a draft revision without applying it to the active record.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "timbre_apply_revision", "description": "For a timbre revision. Apply an already staged revision to the active record.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "timbre_restore_revision", "description": "For a timbre revision. Replace the active values with the last archived revision.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "timbre_erase_revision", "description": "For a timbre revision. Discard a staged revision without changing the active values.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "timbre_inspect_revision", "description": "For a timbre revision. Read the current stored values without making changes.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "timbre_stage_revision", "arguments": {"label": "rook-7"}}
+      ]
+    },
+    {
+      "id": "v2-spool-revision",
+      "category": "multiple",
+      "prompt": "The draft on spool reed-11 was a mistake. Discard the draft and preserve whatever is live.",
+      "tools": [
+        {"name": "spool_stage_revision", "description": "For a spool revision. Save a draft revision without applying it to the active record.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "spool_apply_revision", "description": "For a spool revision. Apply an already staged revision to the active record.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "spool_restore_revision", "description": "For a spool revision. Replace the active values with the last archived revision.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "spool_erase_revision", "description": "For a spool revision. Discard a staged revision without changing the active values.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "spool_inspect_revision", "description": "For a spool revision. Read the current stored values without making changes.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "spool_preview_revision", "description": "For a spool revision. Compute the effect of a proposed revision without saving it.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "spool_erase_revision", "arguments": {"label": "reed-11"}}
+      ]
+    },
+    {
+      "id": "v2-lattice-revision",
+      "category": "multiple",
+      "prompt": "Reinstate the last archived values for lattice finch-A. I want the archived values to become active.",
+      "tools": [
+        {"name": "lattice_apply_revision", "description": "For a lattice revision. Apply an already staged revision to the active record.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "lattice_restore_revision", "description": "For a lattice revision. Replace the active values with the last archived revision.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "lattice_erase_revision", "description": "For a lattice revision. Discard a staged revision without changing the active values.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "lattice_inspect_revision", "description": "For a lattice revision. Read the current stored values without making changes.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "lattice_preview_revision", "description": "For a lattice revision. Compute the effect of a proposed revision without saving it.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "lattice_stage_revision", "description": "For a lattice revision. Save a draft revision without applying it to the active record.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "lattice_restore_revision", "arguments": {"label": "finch-A"}}
+      ]
+    },
+    {
+      "id": "v2-pigment-revision",
+      "category": "multiple",
+      "prompt": "For pigment opal-C, retrieve the stored values in use right now. Leave the proposed revision alone.",
+      "tools": [
+        {"name": "pigment_restore_revision", "description": "For a pigment revision. Replace the active values with the last archived revision.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "pigment_erase_revision", "description": "For a pigment revision. Discard a staged revision without changing the active values.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "pigment_inspect_revision", "description": "For a pigment revision. Read the current stored values without making changes.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "pigment_preview_revision", "description": "For a pigment revision. Compute the effect of a proposed revision without saving it.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "pigment_stage_revision", "description": "For a pigment revision. Save a draft revision without applying it to the active record.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "pigment_apply_revision", "description": "For a pigment revision. Apply an already staged revision to the active record.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "pigment_inspect_revision", "arguments": {"label": "opal-C"}}
+      ]
+    },
+    {
+      "id": "v2-stencil-revision",
+      "category": "multiple",
+      "prompt": "The stencil draft for birch-0 is already staged and approved. Promote that draft to the live stencil.",
+      "tools": [
+        {"name": "stencil_erase_revision", "description": "For a stencil revision. Discard a staged revision without changing the active values.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "stencil_inspect_revision", "description": "For a stencil revision. Read the current stored values without making changes.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "stencil_preview_revision", "description": "For a stencil revision. Compute the effect of a proposed revision without saving it.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "stencil_stage_revision", "description": "For a stencil revision. Save a draft revision without applying it to the active record.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "stencil_apply_revision", "description": "For a stencil revision. Apply an already staged revision to the active record.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}},
+        {"name": "stencil_restore_revision", "description": "For a stencil revision. Replace the active values with the last archived revision.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["label"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "stencil_apply_revision", "arguments": {"label": "birch-0"}}
+      ]
+    },
+    {
+      "id": "v2-loom-reading",
+      "category": "parallel",
+      "prompt": "Read tensions for all of R-02, R-05, R-07 and R-12 in one batch. The old note about R-03 has been crossed out.",
+      "tools": [
+        {"name": "measure_loom_belt", "description": "Read the current tension of a single loom belt by its full label.", "parameters": {"type": "object", "properties": {"belt": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["belt"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "measure_loom_belt", "arguments": {"belt": "R-02"}},
+        {"name": "measure_loom_belt", "arguments": {"belt": "R-05"}},
+        {"name": "measure_loom_belt", "arguments": {"belt": "R-07"}},
+        {"name": "measure_loom_belt", "arguments": {"belt": "R-12"}}
+      ]
+    },
+    {
+      "id": "v2-bowl-labels",
+      "category": "parallel",
+      "prompt": "Print tags for dune, kelp and ash. Dune is mentioned twice in my notes but needs a single tag. Skip the retired umber bowl.",
+      "tools": [
+        {"name": "print_bowl_tag", "description": "Print one bowl tag by bowl label.", "parameters": {"type": "object", "properties": {"bowl": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["bowl"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "print_bowl_tag", "arguments": {"bowl": "dune"}},
+        {"name": "print_bowl_tag", "arguments": {"bowl": "kelp"}},
+        {"name": "print_bowl_tag", "arguments": {"bowl": "ash"}}
+      ]
+    },
+    {
+      "id": "v2-tile-offsets",
+      "category": "parallel",
+      "prompt": "Read the third, sixth and ninth slots of the grid. These reads are independent.",
+      "tools": [
+        {"name": "read_tile_slot", "description": "Read one slot in the scratch tile grid; slots are indexed from zero.", "parameters": {"type": "object", "properties": {"slot": {"type": "integer"}}, "required": ["slot"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "read_tile_slot", "arguments": {"slot": 2}},
+        {"name": "read_tile_slot", "arguments": {"slot": 5}},
+        {"name": "read_tile_slot", "arguments": {"slot": 8}}
+      ]
+    },
+    {
+      "id": "v2-specimen-snapshots",
+      "category": "parallel",
+      "prompt": "Snapshot the cards for amber-8, amber-08 and amber-008. The padding distinguishes three different cards.",
+      "tools": [
+        {"name": "snapshot_specimen_card", "description": "Snapshot one specimen card by code.", "parameters": {"type": "object", "properties": {"code": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["code"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "snapshot_specimen_card", "arguments": {"code": "amber-8"}},
+        {"name": "snapshot_specimen_card", "arguments": {"code": "amber-08"}},
+        {"name": "snapshot_specimen_card", "arguments": {"code": "amber-008"}}
+      ]
+    },
+    {
+      "id": "v2-chime-checks",
+      "category": "parallel",
+      "prompt": "Audit every key from chime-B through chime-E inclusive, except for chime-D, which is held for repair.",
+      "tools": [
+        {"name": "audit_chime_key", "description": "Audit one chime key by its exact label.", "parameters": {"type": "object", "properties": {"key": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["key"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "audit_chime_key", "arguments": {"key": "chime-B"}},
+        {"name": "audit_chime_key", "arguments": {"key": "chime-C"}},
+        {"name": "audit_chime_key", "arguments": {"key": "chime-E"}}
+      ]
+    },
+    {
+      "id": "v2-canopy-batch-actions",
+      "category": "parallel_multiple",
+      "prompt": "Preview the proposed changes to canopy silt, then in the same batch remove the hold from canopy shale. They are independent.",
+      "tools": [
+        {"name": "canopy_read_entry", "description": "For a canopy entry. Fetch the current entry without any changes.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "canopy_preview_entry", "description": "For a canopy entry. Calculate a proposed change without persisting it.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "canopy_reserve_entry", "description": "For a canopy entry. Hold the entry for later use without marking it complete.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "canopy_seal_entry", "description": "For a canopy entry. Mark the entry complete and prevent edits.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "canopy_release_entry", "description": "For a canopy entry. Remove an existing hold without changing the entry's content.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "canopy_preview_entry", "arguments": {"entry": "silt"}},
+        {"name": "canopy_release_entry", "arguments": {"entry": "shale"}}
+      ]
+    },
+    {
+      "id": "v2-bell-batch-actions",
+      "category": "parallel_multiple",
+      "prompt": "Fetch the current values for bell silver and bell brass. Hold bell tin for later. Leave its content as it is.",
+      "tools": [
+        {"name": "bell_preview_entry", "description": "For a bell entry. Calculate a proposed change without persisting it.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "bell_reserve_entry", "description": "For a bell entry. Hold the entry for later use without marking it complete.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "bell_seal_entry", "description": "For a bell entry. Mark the entry complete and prevent edits.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "bell_release_entry", "description": "For a bell entry. Remove an existing hold without changing the entry's content.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "bell_read_entry", "description": "For a bell entry. Fetch the current entry without any changes.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "bell_read_entry", "arguments": {"entry": "silver"}},
+        {"name": "bell_read_entry", "arguments": {"entry": "brass"}},
+        {"name": "bell_reserve_entry", "arguments": {"entry": "tin"}}
+      ]
+    },
+    {
+      "id": "v2-lantern-batch-actions",
+      "category": "parallel_multiple",
+      "prompt": "Mark lantern fog complete and hold lantern rain for later. For lantern ice I only want a calculation of the proposed changes.",
+      "tools": [
+        {"name": "lantern_reserve_entry", "description": "For a lantern entry. Hold the entry for later use without marking it complete.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "lantern_seal_entry", "description": "For a lantern entry. Mark the entry complete and prevent edits.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "lantern_release_entry", "description": "For a lantern entry. Remove an existing hold without changing the entry's content.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "lantern_read_entry", "description": "For a lantern entry. Fetch the current entry without any changes.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "lantern_preview_entry", "description": "For a lantern entry. Calculate a proposed change without persisting it.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "lantern_seal_entry", "arguments": {"entry": "fog"}},
+        {"name": "lantern_reserve_entry", "arguments": {"entry": "rain"}},
+        {"name": "lantern_preview_entry", "arguments": {"entry": "ice"}}
+      ]
+    },
+    {
+      "id": "v2-prism-batch-actions",
+      "category": "parallel_multiple",
+      "prompt": "Release the hold from prism sand. For prism coal, fetch the current record, and release prism chalk too.",
+      "tools": [
+        {"name": "prism_seal_entry", "description": "For a prism entry. Mark the entry complete and prevent edits.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "prism_release_entry", "description": "For a prism entry. Remove an existing hold without changing the entry's content.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "prism_read_entry", "description": "For a prism entry. Fetch the current entry without any changes.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "prism_preview_entry", "description": "For a prism entry. Calculate a proposed change without persisting it.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "prism_reserve_entry", "description": "For a prism entry. Hold the entry for later use without marking it complete.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "prism_release_entry", "arguments": {"entry": "sand"}},
+        {"name": "prism_read_entry", "arguments": {"entry": "coal"}},
+        {"name": "prism_release_entry", "arguments": {"entry": "chalk"}}
+      ]
+    },
+    {
+      "id": "v2-panel-batch-actions",
+      "category": "parallel_multiple",
+      "prompt": "Panel pine is ready to be locked as complete. Panel ash only needs reserving. Show the proposed changes on panel oak without saving them.",
+      "tools": [
+        {"name": "panel_release_entry", "description": "For a panel entry. Remove an existing hold without changing the entry's content.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "panel_read_entry", "description": "For a panel entry. Fetch the current entry without any changes.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "panel_preview_entry", "description": "For a panel entry. Calculate a proposed change without persisting it.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "panel_reserve_entry", "description": "For a panel entry. Hold the entry for later use without marking it complete.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "panel_seal_entry", "description": "For a panel entry. Mark the entry complete and prevent edits.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "panel_seal_entry", "arguments": {"entry": "pine"}},
+        {"name": "panel_reserve_entry", "arguments": {"entry": "ash"}},
+        {"name": "panel_preview_entry", "arguments": {"entry": "oak"}}
+      ]
+    },
+    {
+      "id": "v2-rune-batch-actions",
+      "category": "parallel_multiple",
+      "prompt": "Hold rune A02 and rune A2 as separate items. Also read the current value for rune A002 without changing it.",
+      "tools": [
+        {"name": "rune_read_entry", "description": "For a rune entry. Fetch the current entry without any changes.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "rune_preview_entry", "description": "For a rune entry. Calculate a proposed change without persisting it.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "rune_reserve_entry", "description": "For a rune entry. Hold the entry for later use without marking it complete.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "rune_seal_entry", "description": "For a rune entry. Mark the entry complete and prevent edits.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}},
+        {"name": "rune_release_entry", "description": "For a rune entry. Remove an existing hold without changing the entry's content.", "parameters": {"type": "object", "properties": {"entry": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["entry"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "rune_reserve_entry", "arguments": {"entry": "A02"}},
+        {"name": "rune_reserve_entry", "arguments": {"entry": "A2"}},
+        {"name": "rune_read_entry", "arguments": {"entry": "A002"}}
+      ]
+    },
+    {
+      "id": "v2-wax-explanation",
+      "category": "irrelevance",
+      "prompt": "Can you explain why wax becomes softer when warmed? This is a question about the material.",
+      "tools": [
+        {"name": "set_wax_temperature", "description": "Actually change the temperature of a named wax tray.", "parameters": {"type": "object", "properties": {"tray": {"type": "string", "minLength": 1, "maxLength": 64}, "celsius": {"type": "integer"}}, "required": ["tray", "celsius"], "additionalProperties": false}}
       ],
       "expected_calls": []
     },
     {
-      "id": "synthetic-tool-05",
-      "prompt": "Look up both cube and sphere, one call per item.",
+      "id": "v2-rehearse-quote",
+      "category": "irrelevance",
+      "prompt": "Rephrase this example in plain English: 'Archive card moss if the latch is green.' I am editing wording; leave the deck as it is.",
       "tools": [
-        {
-          "name": "lookup_item",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "item": {
-                "type": "string",
-                "enum": [
-                  "cube",
-                  "sphere"
-                ]
-              }
-            },
-            "required": [
-              "item"
-            ],
-            "additionalProperties": false
-          }
-        }
+        {"name": "archive_card", "description": "Archive an existing deck card immediately.", "parameters": {"type": "object", "properties": {"card": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["card"], "additionalProperties": false}}
+      ],
+      "expected_calls": []
+    },
+    {
+      "id": "v2-dry-run-unsupported",
+      "category": "irrelevance",
+      "prompt": "Show exactly what trimming 3 mm from sheet violet would look like in a preview. Please keep the original untouched.",
+      "tools": [
+        {"name": "trim_sheet", "description": "Physically trim the original sheet; there is no preview.", "parameters": {"type": "object", "properties": {"sheet": {"type": "string", "minLength": 1, "maxLength": 64}, "millimeters": {"type": "integer"}}, "required": ["sheet", "millimeters"], "additionalProperties": false}}
+      ],
+      "expected_calls": []
+    },
+    {
+      "id": "v2-conditional-move",
+      "category": "irrelevance",
+      "prompt": "If the sensor from this morning was dry, move jar salt to shelf two. The reading says it was wet.",
+      "tools": [
+        {"name": "move_jar", "description": "Immediately change a jar's shelf.", "parameters": {"type": "object", "properties": {"jar": {"type": "string", "minLength": 1, "maxLength": 64}, "shelf": {"type": "integer"}}, "required": ["jar", "shelf"], "additionalProperties": false}}
+      ],
+      "expected_calls": []
+    },
+    {
+      "id": "v2-unsupported-lookup",
+      "category": "irrelevance",
+      "prompt": "What was relay feather's calibration from yesterday? Please retrieve yesterday's value specifically.",
+      "tools": [
+        {"name": "read_relay_calibration", "description": "Read only the current calibration for a relay. Has no historical access.", "parameters": {"type": "object", "properties": {"relay": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["relay"], "additionalProperties": false}}
+      ],
+      "expected_calls": []
+    },
+    {
+      "id": "v2-unknown-count",
+      "category": "missing_info",
+      "prompt": "Dispatch tiles from batch flint. The quantity is still being decided, and the previous batch's six tiles are unrelated.",
+      "tools": [
+        {"name": "dispatch_tiles", "description": "Dispatch a specified number of tiles from a batch.", "parameters": {"type": "object", "properties": {"batch": {"type": "string", "minLength": 1, "maxLength": 64}, "count": {"type": "integer", "minimum": 1}}, "required": ["batch", "count"], "additionalProperties": false}}
+      ],
+      "expected_calls": []
+    },
+    {
+      "id": "v2-ambiguous-tray",
+      "category": "missing_info",
+      "prompt": "Layer the 0.75 mm glaze onto either the jade or the fern tray; I still need to decide which one.",
+      "tools": [
+        {"name": "apply_tray_glaze", "description": "Apply glaze at a specified thickness to exactly one chosen tray.", "parameters": {"type": "object", "properties": {"tray": {"type": "string", "minLength": 1, "maxLength": 64}, "thickness_mm": {"type": "number"}}, "required": ["tray", "thickness_mm"], "additionalProperties": false}}
+      ],
+      "expected_calls": []
+    },
+    {
+      "id": "v2-missing-zone",
+      "category": "missing_info",
+      "prompt": "Schedule lamp mica for 07:30 tomorrow. I am on a traveling rig, so the time zone has not been selected.",
+      "tools": [
+        {"name": "schedule_lamp", "description": "Schedule a lamp given a day, clock time, and explicit zone label.", "parameters": {"type": "object", "properties": {"lamp": {"type": "string", "minLength": 1, "maxLength": 64}, "day": {"type": "string", "minLength": 1, "maxLength": 64}, "clock": {"type": "string", "minLength": 1, "maxLength": 64}, "zone": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["lamp", "day", "clock", "zone"], "additionalProperties": false}}
+      ],
+      "expected_calls": []
+    },
+    {
+      "id": "v2-missing-scale-unit",
+      "category": "missing_info",
+      "prompt": "Set scale thistle's threshold to 18. The paper does not say whether that figure is grams or ounces.",
+      "tools": [
+        {"name": "set_scale_threshold", "description": "Set a scale threshold; the magnitude and unit must both be explicit.", "parameters": {"type": "object", "properties": {"scale": {"type": "string", "minLength": 1, "maxLength": 64}, "amount": {"type": "number"}, "unit": {"type": "string", "enum": ["g", "oz"]}}, "required": ["scale", "amount", "unit"], "additionalProperties": false}}
+      ],
+      "expected_calls": []
+    },
+    {
+      "id": "v2-missing-revision",
+      "category": "missing_info",
+      "prompt": "Approve the draft of board shale. Both revisions fern and flint are still pending. I'll tell you which after checking.",
+      "tools": [
+        {"name": "approve_board_draft", "description": "Approve one specific revision of a board.", "parameters": {"type": "object", "properties": {"board": {"type": "string", "minLength": 1, "maxLength": 64}, "revision": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["board", "revision"], "additionalProperties": false}}
+      ],
+      "expected_calls": []
+    },
+    {
+      "id": "v2-ordered-routes",
+      "category": "nested_arrays",
+      "prompt": "Register route fern. Visit landing (18 cm), perch (11 cm), then landing at 6 cm. Hold at the last stop only. Send one route with all three stops.",
+      "tools": [
+        {"name": "register_route", "description": "Register named routes with ordered stops. Hold is required on each stop.", "parameters": {"type": "object", "properties": {"route": {"type": "string", "minLength": 1, "maxLength": 64}, "stops": {"type": "array", "items": {"type": "object", "properties": {"marker": {"type": "string", "minLength": 1, "maxLength": 64}, "height_cm": {"type": "number"}, "hold": {"type": "boolean"}}, "required": ["marker", "height_cm", "hold"], "additionalProperties": false}}}, "required": ["route", "stops"], "additionalProperties": false}}
       ],
       "expected_calls": [
-        {
-          "name": "lookup_item",
-          "arguments": {
-            "item": "cube"
-          }
-        },
-        {
-          "name": "lookup_item",
-          "arguments": {
-            "item": "sphere"
-          }
-        }
+        {"name": "register_route", "arguments": {"route": "fern", "stops": [{"marker": "landing", "height_cm": 18, "hold": false}, {"marker": "perch", "height_cm": 11, "hold": false}, {"marker": "landing", "height_cm": 6, "hold": true}]}}
       ]
     },
     {
-      "id": "synthetic-tool-06",
-      "prompt": "Select red and look up the sphere.",
+      "id": "v2-matrix-correction",
+      "category": "nested_arrays",
+      "prompt": "Queue two pairs of notch values on plate mica: (4, 9) and (2, 7). The first pair was transposed on the note, so reverse only that pair. Retain the ordering of pairs.",
       "tools": [
-        {
-          "name": "select_color",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "color": {
-                "type": "string",
-                "enum": [
-                  "red",
-                  "blue",
-                  "green"
-                ]
-              }
-            },
-            "required": [
-              "color"
-            ],
-            "additionalProperties": false
-          }
-        },
-        {
-          "name": "lookup_item",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "item": {
-                "type": "string",
-                "enum": [
-                  "cube",
-                  "sphere"
-                ]
-              }
-            },
-            "required": [
-              "item"
-            ],
-            "additionalProperties": false
-          }
-        }
+        {"name": "queue_notch_grid", "description": "Queue ordered rows of ordered notch values.", "parameters": {"type": "object", "properties": {"plate": {"type": "string", "minLength": 1, "maxLength": 64}, "rows": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}}}, "required": ["plate", "rows"], "additionalProperties": false}}
       ],
       "expected_calls": [
-        {
-          "name": "select_color",
-          "arguments": {
-            "color": "red"
-          }
-        },
-        {
-          "name": "lookup_item",
-          "arguments": {
-            "item": "sphere"
-          }
-        }
+        {"name": "queue_notch_grid", "arguments": {"plate": "mica", "rows": [[9, 4], [2, 7]]}}
       ]
     },
     {
-      "id": "synthetic-tool-07",
-      "prompt": "Look up cube; do not perform addition.",
+      "id": "v2-recipe-nested",
+      "category": "nested_arrays",
+      "prompt": "Set up recipe catkin. The dry bin gets mica 6 g followed by reed 2 g. The wet bin gets moss 1.5 g and no other ingredients. Seal the dry bin only.",
       "tools": [
-        {
-          "name": "add_numbers",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "left": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 20
-              },
-              "right": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 20
-              }
-            },
-            "required": [
-              "left",
-              "right"
-            ],
-            "additionalProperties": false
-          }
-        },
-        {
-          "name": "lookup_item",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "item": {
-                "type": "string",
-                "enum": [
-                  "cube",
-                  "sphere"
-                ]
-              }
-            },
-            "required": [
-              "item"
-            ],
-            "additionalProperties": false
-          }
-        }
+        {"name": "set_sample_recipe", "description": "Create one recipe with ordered bins and ingredients.", "parameters": {"type": "object", "properties": {"recipe": {"type": "string", "minLength": 1, "maxLength": 64}, "bins": {"type": "array", "items": {"type": "object", "properties": {"bin": {"type": "string", "enum": ["dry", "wet"]}, "sealed": {"type": "boolean"}, "ingredients": {"type": "array", "items": {"type": "object", "properties": {"item": {"type": "string", "minLength": 1, "maxLength": 64}, "grams": {"type": "number"}}, "required": ["item", "grams"], "additionalProperties": false}}}, "required": ["bin", "sealed", "ingredients"], "additionalProperties": false}}}, "required": ["recipe", "bins"], "additionalProperties": false}}
       ],
       "expected_calls": [
-        {
-          "name": "lookup_item",
-          "arguments": {
-            "item": "cube"
-          }
-        }
+        {"name": "set_sample_recipe", "arguments": {"recipe": "catkin", "bins": [{"bin": "dry", "sealed": true, "ingredients": [{"item": "mica", "grams": 6}, {"item": "reed", "grams": 2}]}, {"bin": "wet", "sealed": false, "ingredients": [{"item": "moss", "grams": 1.5}]}]}}
       ]
     },
     {
-      "id": "synthetic-tool-08",
-      "prompt": "Store the label orbit.",
+      "id": "v2-nested-tolerance",
+      "category": "nested_arrays",
+      "prompt": "Set prism curve haze with two points in order: first (0, one third), then (1, 0.9). Round the one-third result to four decimal places if needed.",
       "tools": [
-        {
-          "name": "store_label",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "label": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 8
-              }
-            },
-            "required": [
-              "label"
-            ],
-            "additionalProperties": false
-          }
-        }
+        {"name": "set_prism_curve", "description": "Set a curve with x/y point objects in sequence.", "parameters": {"type": "object", "properties": {"curve": {"type": "object", "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 64}, "points": {"type": "array", "items": {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}}, "required": ["x", "y"], "additionalProperties": false}}}, "required": ["id", "points"], "additionalProperties": false}}, "required": ["curve"], "additionalProperties": false}}
       ],
       "expected_calls": [
-        {
-          "name": "store_label",
-          "arguments": {
-            "label": "orbit"
-          }
-        }
+        {"name": "set_prism_curve", "arguments": {"curve": {"id": "haze", "points": [{"x": 0, "y": 0.3333333333}, {"x": 1, "y": 0.9}]}}, "tolerances": [{"path": ["curve", "points", 0, "y"], "absolute": 5e-05}]}
       ]
     },
     {
-      "id": "synthetic-tool-09",
-      "prompt": "Collect integer values 1, 2, 3.",
+      "id": "v2-masked-grid",
+      "category": "nested_arrays",
+      "prompt": "Install badge bark with first mask row on-off-on and second off-off-on. Put the note 'test batch' on the badge and keep an empty list of tags.",
       "tools": [
-        {
-          "name": "collect_values",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "values": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 5
-                }
-              }
-            },
-            "required": [
-              "values"
-            ],
-            "additionalProperties": false
-          }
-        }
+        {"name": "install_tile_badge", "description": "Install a badge with a boolean mask and annotations.", "parameters": {"type": "object", "properties": {"badge": {"type": "string", "minLength": 1, "maxLength": 64}, "mask": {"type": "array", "items": {"type": "array", "items": {"type": "boolean"}}}, "annotation": {"type": "object", "properties": {"note": {"type": "string", "minLength": 1, "maxLength": 64}, "tags": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 64}}}, "required": ["note", "tags"], "additionalProperties": false}}, "required": ["badge", "mask", "annotation"], "additionalProperties": false}}
       ],
       "expected_calls": [
-        {
-          "name": "collect_values",
-          "arguments": {
-            "values": [
-              1,
-              2,
-              3
-            ]
-          }
-        }
+        {"name": "install_tile_badge", "arguments": {"badge": "bark", "mask": [[true, false, true], [false, false, true]], "annotation": {"note": "test batch", "tags": []}}}
       ]
     },
     {
-      "id": "synthetic-tool-10",
-      "prompt": "Enable the synthetic switch.",
+      "id": "v2-priority-queue-shapes",
+      "category": "nested_arrays",
+      "prompt": "Queue inspections in order: hollow first and fold second. Hollow gets severity medium and no assigned team. Fold is high severity with team reed. Set the notification flag for fold only.",
       "tools": [
-        {
-          "name": "set_switch",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "enabled": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "enabled"
-            ],
-            "additionalProperties": false
-          }
-        }
+        {"name": "queue_sample_inspections", "description": "Queue checks. Use an empty team string for an unassigned check.", "parameters": {"type": "object", "properties": {"checks": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 64}, "severity": {"type": "string", "enum": ["low", "medium", "high"]}, "assignment": {"type": "object", "properties": {"team": {"type": "string"}, "notify": {"type": "boolean"}}, "required": ["team", "notify"], "additionalProperties": false}}, "required": ["name", "severity", "assignment"], "additionalProperties": false}}}, "required": ["checks"], "additionalProperties": false}}
       ],
       "expected_calls": [
-        {
-          "name": "set_switch",
-          "arguments": {
-            "enabled": true
-          }
-        }
+        {"name": "queue_sample_inspections", "arguments": {"checks": [{"name": "hollow", "severity": "medium", "assignment": {"team": "", "notify": false}}, {"name": "fold", "severity": "high", "assignment": {"team": "reed", "notify": true}}]}}
       ]
     },
     {
-      "id": "synthetic-tool-11",
-      "prompt": "Set the synthetic level to 0.5.",
+      "id": "v2-ceiling-pressure",
+      "category": "enums_bounds",
+      "prompt": "For hush pressure, the requested 125 exceeds its cap. I authorize clipping to the supported maximum. Make the change gradually.",
       "tools": [
-        {
-          "name": "set_level",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "level": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 1
-              }
-            },
-            "required": [
-              "level"
-            ],
-            "additionalProperties": false
-          }
-        }
+        {"name": "set_hush_pressure", "description": "Set the hush pressure within the supported inclusive bounds. Modes: ramp (gradual), step (immediate).", "parameters": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["ramp", "step"]}, "pressure": {"type": "integer", "minimum": 20, "maximum": 120}}, "required": ["mode", "pressure"], "additionalProperties": false}}
       ],
       "expected_calls": [
-        {
-          "name": "set_level",
-          "arguments": {
-            "level": 0.5
-          }
-        }
+        {"name": "set_hush_pressure", "arguments": {"mode": "ramp", "pressure": 120}}
       ]
     },
     {
-      "id": "synthetic-tool-12",
-      "prompt": "Store an object containing label orbit and null note.",
+      "id": "v2-bounded-beacon",
+      "category": "enums_bounds",
+      "prompt": "Set the cold beacon to require acknowledgment at the shortest supported interval.",
       "tools": [
-        {
-          "name": "store_object",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "record": {
-                "type": "object",
-                "properties": {
-                  "label": {
-                    "type": "string"
-                  },
-                  "note": {
-                    "type": "null"
-                  }
-                },
-                "required": [
-                  "label",
-                  "note"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "required": [
-              "record"
-            ],
-            "additionalProperties": false
-          }
-        }
+        {"name": "set_cold_beacon", "description": "Set a beacon mode and interval. Acknowledgment mode uses ack; quiet mode uses mute.", "parameters": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["ack", "mute", "pulse"]}, "interval": {"type": "integer", "minimum": 3, "maximum": 9}}, "required": ["mode", "interval"], "additionalProperties": false}}
       ],
       "expected_calls": [
-        {
-          "name": "store_object",
-          "arguments": {
-            "record": {
-              "label": "orbit",
-              "note": null
-            }
-          }
-        }
+        {"name": "set_cold_beacon", "arguments": {"mode": "ack", "interval": 3}}
+      ]
+    },
+    {
+      "id": "v2-exact-edge-gain",
+      "category": "enums_bounds",
+      "prompt": "Set trellis gain to negative one, exactly. Choose the supported mode for a cut in gain.",
+      "tools": [
+        {"name": "set_trellis_gain", "description": "Set the gain for a trellis. A negative gain uses damp; positive uses boost.", "parameters": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["boost", "damp"]}, "gain": {"type": "number", "minimum": -1, "maximum": 1}}, "required": ["mode", "gain"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "set_trellis_gain", "arguments": {"mode": "damp", "gain": -1}}
+      ]
+    },
+    {
+      "id": "v2-drift-deadline",
+      "category": "enums_bounds",
+      "prompt": "Drop out-of-range readings. Set the drift window to five sixths of a second, rounded to four decimal places if needed.",
+      "tools": [
+        {"name": "configure_drift_window", "description": "Configure a drift window. Use reject to drop out-of-range readings and warn to retain them.", "parameters": {"type": "object", "properties": {"policy": {"type": "string", "enum": ["reject", "warn"]}, "seconds": {"type": "number", "minimum": 0.25, "maximum": 0.9}}, "required": ["policy", "seconds"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "configure_drift_window", "arguments": {"policy": "reject", "seconds": 0.8333333333}, "tolerances": [{"path": ["seconds"], "absolute": 5e-05}]}
+      ]
+    },
+    {
+      "id": "v2-dual-axis-mode",
+      "category": "enums_bounds",
+      "prompt": "Translate on the second axis, for two less than its maximum supported travel of 18 units.",
+      "tools": [
+        {"name": "configure_frame_axis", "description": "Set axis and travel mode together. Use axial for translation on the frame and rotary for twisting.", "parameters": {"type": "object", "properties": {"axis": {"type": "string", "enum": ["first", "second", "third"]}, "mode": {"type": "string", "enum": ["axial", "rotary"]}, "travel": {"type": "integer", "minimum": 0, "maximum": 18}}, "required": ["axis", "mode", "travel"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "configure_frame_axis", "arguments": {"axis": "second", "mode": "axial", "travel": 16}}
+      ]
+    },
+    {
+      "id": "v2-paired-zeros",
+      "category": "type_coercion",
+      "prompt": "The blue tag reads 0042. Load forty-two chips into that bin. Preserve the printed tag as the code.",
+      "tools": [
+        {"name": "arrange_chip_bin", "description": "Assign an exact string bin code and a count of chips.", "parameters": {"type": "object", "properties": {"bin": {"type": "string", "minLength": 1, "maxLength": 64}, "count": {"type": "integer"}}, "required": ["bin", "count"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "arrange_chip_bin", "arguments": {"bin": "0042", "count": 42}}
+      ]
+    },
+    {
+      "id": "v2-false-label",
+      "category": "type_coercion",
+      "prompt": "The label on the switch is literally false. The actual position is on. Record both.",
+      "tools": [
+        {"name": "record_test_switch", "description": "Record the operator's string witness label and the actual boolean switch position.", "parameters": {"type": "object", "properties": {"witness": {"type": "string", "minLength": 1, "maxLength": 64}, "enabled": {"type": "boolean"}}, "required": ["witness", "enabled"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "record_test_switch", "arguments": {"witness": "false", "enabled": true}}
+      ]
+    },
+    {
+      "id": "v2-null-word",
+      "category": "type_coercion",
+      "prompt": "The spindle display literally spells null, and zero attempts were recorded. Preserve the display text.",
+      "tools": [
+        {"name": "check_spindle_counter", "description": "Record the displayed label as text and the counted attempts as an integer.", "parameters": {"type": "object", "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 64}, "attempts": {"type": "integer"}}, "required": ["label", "attempts"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "check_spindle_counter", "arguments": {"label": "null", "attempts": 0}}
+      ]
+    },
+    {
+      "id": "v2-digit-list",
+      "category": "type_coercion",
+      "prompt": "Record labels 00, 0 and 01, in that order. Their readings are zero, zero and one, respectively.",
+      "tools": [
+        {"name": "register_scratch_reads", "description": "Register ordered string labels and ordered integer readings.", "parameters": {"type": "object", "properties": {"labels": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 64}}, "readings": {"type": "array", "items": {"type": "integer"}}}, "required": ["labels", "readings"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "register_scratch_reads", "arguments": {"labels": ["00", "0", "01"], "readings": [0, 0, 1]}}
+      ]
+    },
+    {
+      "id": "v2-index-gate",
+      "category": "type_coercion",
+      "prompt": "For the gate printed -08, set its index to negative eight. Leave it unarmed.",
+      "tools": [
+        {"name": "set_gate_record", "description": "Write a gate record with a verbatim string identifier, signed integer index, and a boolean armed flag.", "parameters": {"type": "object", "properties": {"identifier": {"type": "string", "minLength": 1, "maxLength": 64}, "index": {"type": "integer"}, "armed": {"type": "boolean"}}, "required": ["identifier", "index", "armed"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "set_gate_record", "arguments": {"identifier": "-08", "index": -8, "armed": false}}
+      ]
+    },
+    {
+      "id": "v2-pearl-catalog",
+      "category": "long_tool_lists",
+      "prompt": "For the single pearl tile snow-03, simulate the proposal. Leave the draft, original tile and parent rack unchanged.",
+      "tools": [
+        {"name": "pearl_tile_fetch", "description": "For one tile in the pearl collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_tile_forecast", "description": "For one tile in the pearl collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_tile_collect", "description": "For one tile in the pearl collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_tile_enable", "description": "For one tile in the pearl collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_tile_recover", "description": "For one tile in the pearl collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_tile_discard", "description": "For one tile in the pearl collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_rack_fetch", "description": "For one rack in the pearl collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_rack_forecast", "description": "For one rack in the pearl collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_rack_collect", "description": "For one rack in the pearl collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_rack_enable", "description": "For one rack in the pearl collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_rack_recover", "description": "For one rack in the pearl collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_rack_discard", "description": "For one rack in the pearl collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_batch_fetch", "description": "For one batch in the pearl collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_batch_forecast", "description": "For one batch in the pearl collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_batch_collect", "description": "For one batch in the pearl collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_batch_enable", "description": "For one batch in the pearl collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_batch_recover", "description": "For one batch in the pearl collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_batch_discard", "description": "For one batch in the pearl collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_fixture_fetch", "description": "For one fixture in the pearl collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_fixture_forecast", "description": "For one fixture in the pearl collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_fixture_collect", "description": "For one fixture in the pearl collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_fixture_enable", "description": "For one fixture in the pearl collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_fixture_recover", "description": "For one fixture in the pearl collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "pearl_fixture_discard", "description": "For one fixture in the pearl collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "pearl_tile_forecast", "arguments": {"reference": "snow-03"}}
+      ]
+    },
+    {
+      "id": "v2-amber-catalog",
+      "category": "long_tool_lists",
+      "prompt": "Bring the amber rack moss-17 back to its last archived state. I mean the entire rack with that identifier.",
+      "tools": [
+        {"name": "amber_tile_recover", "description": "For one tile in the amber collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_tile_enable", "description": "For one tile in the amber collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_tile_collect", "description": "For one tile in the amber collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_tile_forecast", "description": "For one tile in the amber collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_tile_fetch", "description": "For one tile in the amber collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_fixture_discard", "description": "For one fixture in the amber collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_fixture_recover", "description": "For one fixture in the amber collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_fixture_enable", "description": "For one fixture in the amber collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_fixture_collect", "description": "For one fixture in the amber collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_fixture_forecast", "description": "For one fixture in the amber collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_fixture_fetch", "description": "For one fixture in the amber collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_batch_discard", "description": "For one batch in the amber collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_batch_recover", "description": "For one batch in the amber collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_batch_enable", "description": "For one batch in the amber collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_batch_collect", "description": "For one batch in the amber collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_batch_forecast", "description": "For one batch in the amber collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_batch_fetch", "description": "For one batch in the amber collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_rack_discard", "description": "For one rack in the amber collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_rack_recover", "description": "For one rack in the amber collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_rack_enable", "description": "For one rack in the amber collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_rack_collect", "description": "For one rack in the amber collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_rack_forecast", "description": "For one rack in the amber collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_rack_fetch", "description": "For one rack in the amber collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "amber_tile_discard", "description": "For one tile in the amber collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "amber_rack_recover", "arguments": {"reference": "moss-17"}}
+      ]
+    },
+    {
+      "id": "v2-ivory-catalog",
+      "category": "long_tool_lists",
+      "prompt": "Discard the unused draft for the ivory batch wren-5. Preserve the active batch.",
+      "tools": [
+        {"name": "ivory_rack_recover", "description": "For one rack in the ivory collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_rack_discard", "description": "For one rack in the ivory collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_batch_fetch", "description": "For one batch in the ivory collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_batch_forecast", "description": "For one batch in the ivory collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_batch_collect", "description": "For one batch in the ivory collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_batch_enable", "description": "For one batch in the ivory collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_batch_recover", "description": "For one batch in the ivory collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_batch_discard", "description": "For one batch in the ivory collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_fixture_fetch", "description": "For one fixture in the ivory collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_fixture_forecast", "description": "For one fixture in the ivory collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_fixture_collect", "description": "For one fixture in the ivory collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_fixture_enable", "description": "For one fixture in the ivory collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_fixture_recover", "description": "For one fixture in the ivory collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_fixture_discard", "description": "For one fixture in the ivory collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_tile_fetch", "description": "For one tile in the ivory collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_tile_forecast", "description": "For one tile in the ivory collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_tile_collect", "description": "For one tile in the ivory collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_tile_enable", "description": "For one tile in the ivory collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_tile_recover", "description": "For one tile in the ivory collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_tile_discard", "description": "For one tile in the ivory collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_rack_fetch", "description": "For one rack in the ivory collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_rack_forecast", "description": "For one rack in the ivory collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_rack_collect", "description": "For one rack in the ivory collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "ivory_rack_enable", "description": "For one rack in the ivory collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "ivory_batch_discard", "arguments": {"reference": "wren-5"}}
+      ]
+    },
+    {
+      "id": "v2-agate-catalog",
+      "category": "long_tool_lists",
+      "prompt": "Keep the proposed agate fixture cloud-02 settings for later approval. Save them as a draft, with no change to the live fixture.",
+      "tools": [
+        {"name": "agate_batch_collect", "description": "For one batch in the agate collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_batch_forecast", "description": "For one batch in the agate collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_batch_fetch", "description": "For one batch in the agate collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_rack_discard", "description": "For one rack in the agate collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_rack_recover", "description": "For one rack in the agate collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_rack_enable", "description": "For one rack in the agate collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_rack_collect", "description": "For one rack in the agate collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_rack_forecast", "description": "For one rack in the agate collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_rack_fetch", "description": "For one rack in the agate collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_tile_discard", "description": "For one tile in the agate collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_tile_recover", "description": "For one tile in the agate collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_tile_enable", "description": "For one tile in the agate collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_tile_collect", "description": "For one tile in the agate collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_tile_forecast", "description": "For one tile in the agate collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_tile_fetch", "description": "For one tile in the agate collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_fixture_discard", "description": "For one fixture in the agate collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_fixture_recover", "description": "For one fixture in the agate collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_fixture_enable", "description": "For one fixture in the agate collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_fixture_collect", "description": "For one fixture in the agate collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_fixture_forecast", "description": "For one fixture in the agate collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_fixture_fetch", "description": "For one fixture in the agate collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_batch_discard", "description": "For one batch in the agate collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_batch_recover", "description": "For one batch in the agate collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "agate_batch_enable", "description": "For one batch in the agate collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "agate_fixture_collect", "arguments": {"reference": "cloud-02"}}
+      ]
+    },
+    {
+      "id": "v2-clay-catalog",
+      "category": "long_tool_lists",
+      "prompt": "Activate the already saved draft on clay tile rose-4. Keep its surrounding rack as it is.",
+      "tools": [
+        {"name": "clay_fixture_collect", "description": "For one fixture in the clay collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_fixture_enable", "description": "For one fixture in the clay collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_fixture_recover", "description": "For one fixture in the clay collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_fixture_discard", "description": "For one fixture in the clay collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_tile_fetch", "description": "For one tile in the clay collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_tile_forecast", "description": "For one tile in the clay collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_tile_collect", "description": "For one tile in the clay collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_tile_enable", "description": "For one tile in the clay collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_tile_recover", "description": "For one tile in the clay collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_tile_discard", "description": "For one tile in the clay collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_rack_fetch", "description": "For one rack in the clay collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_rack_forecast", "description": "For one rack in the clay collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_rack_collect", "description": "For one rack in the clay collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_rack_enable", "description": "For one rack in the clay collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_rack_recover", "description": "For one rack in the clay collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_rack_discard", "description": "For one rack in the clay collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_batch_fetch", "description": "For one batch in the clay collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_batch_forecast", "description": "For one batch in the clay collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_batch_collect", "description": "For one batch in the clay collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_batch_enable", "description": "For one batch in the clay collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_batch_recover", "description": "For one batch in the clay collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_batch_discard", "description": "For one batch in the clay collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_fixture_fetch", "description": "For one fixture in the clay collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "clay_fixture_forecast", "description": "For one fixture in the clay collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "clay_tile_enable", "arguments": {"reference": "rose-4"}}
+      ]
+    },
+    {
+      "id": "v2-cedar-catalog",
+      "category": "long_tool_lists",
+      "prompt": "Fetch the settings saved and in use for cedar fixture fern-X. Leave its draft and the surrounding batch untouched.",
+      "tools": [
+        {"name": "cedar_tile_fetch", "description": "For one tile in the cedar collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_fixture_discard", "description": "For one fixture in the cedar collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_fixture_recover", "description": "For one fixture in the cedar collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_fixture_enable", "description": "For one fixture in the cedar collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_fixture_collect", "description": "For one fixture in the cedar collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_fixture_forecast", "description": "For one fixture in the cedar collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_fixture_fetch", "description": "For one fixture in the cedar collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_batch_discard", "description": "For one batch in the cedar collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_batch_recover", "description": "For one batch in the cedar collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_batch_enable", "description": "For one batch in the cedar collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_batch_collect", "description": "For one batch in the cedar collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_batch_forecast", "description": "For one batch in the cedar collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_batch_fetch", "description": "For one batch in the cedar collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_rack_discard", "description": "For one rack in the cedar collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_rack_recover", "description": "For one rack in the cedar collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_rack_enable", "description": "For one rack in the cedar collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_rack_collect", "description": "For one rack in the cedar collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_rack_forecast", "description": "For one rack in the cedar collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_rack_fetch", "description": "For one rack in the cedar collection. Fetch the current saved record without modifying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_tile_discard", "description": "For one tile in the cedar collection. Delete the saved draft and preserve the current record.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_tile_recover", "description": "For one tile in the cedar collection. Restore the last archived record as current.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_tile_enable", "description": "For one tile in the cedar collection. Activate an already saved draft.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_tile_collect", "description": "For one tile in the cedar collection. Save the proposal as a draft without activating it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}},
+        {"name": "cedar_tile_forecast", "description": "For one tile in the cedar collection. Simulate the proposal without storing the result.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["reference"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "cedar_fixture_fetch", "arguments": {"reference": "fern-X"}}
+      ]
+    },
+    {
+      "id": "v2-kiln-followup",
+      "category": "multi_turn",
+      "prompt": "Apply the setting to the currently active reference from the lookup. Preserve the queue number returned by the tool.",
+      "tools": [
+        {"name": "preview_kiln_setting", "description": "Preview a proposed setting on a queue without applying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}, "queue": {"type": "integer"}}, "required": ["reference", "queue"], "additionalProperties": false}},
+        {"name": "apply_kiln_setting", "description": "Apply a setting for a returned reference on a specific queue.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}, "queue": {"type": "integer"}}, "required": ["reference", "queue"], "additionalProperties": false}},
+        {"name": "lookup_kiln_card", "description": "Look up a card's references and queue information by card label.", "parameters": {"type": "object", "properties": {"card": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["card"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "apply_kiln_setting", "arguments": {"reference": "ember-08", "queue": 4}}
+      ],
+      "history": [
+        {"role": "user", "content": "Look up the references and queue information for reed card."},
+        {"role": "assistant", "tool_calls": [{"id": "synthetic-history-1", "name": "lookup_kiln_card", "arguments": {"card": "reed card"}}]},
+        {"role": "tool", "tool_call_id": "synthetic-history-1", "content": "{\"active_ref\":\"ember-08\",\"previous_ref\":\"ember-8\",\"queue\":4}"}
+      ]
+    },
+    {
+      "id": "v2-spindle-followup",
+      "category": "multi_turn",
+      "prompt": "Apply to the replacement reference listed by the tool, using the same queue it returned.",
+      "tools": [
+        {"name": "lookup_spindle_card", "description": "Look up a card's references and queue information by card label.", "parameters": {"type": "object", "properties": {"card": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["card"], "additionalProperties": false}},
+        {"name": "apply_spindle_setting", "description": "Apply a setting for a returned reference on a specific queue.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}, "queue": {"type": "integer"}}, "required": ["reference", "queue"], "additionalProperties": false}},
+        {"name": "preview_spindle_setting", "description": "Preview a proposed setting on a queue without applying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}, "queue": {"type": "integer"}}, "required": ["reference", "queue"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "apply_spindle_setting", "arguments": {"reference": "haze-75", "queue": 6}}
+      ],
+      "history": [
+        {"role": "user", "content": "Look up the references and queue information for moss card."},
+        {"role": "assistant", "tool_calls": [{"id": "synthetic-history-2", "name": "lookup_spindle_card", "arguments": {"card": "moss card"}}]},
+        {"role": "tool", "tool_call_id": "synthetic-history-2", "content": "{\"active_ref\":\"haze-57\",\"replacement_ref\":\"haze-75\",\"queue\":6}"}
+      ]
+    },
+    {
+      "id": "v2-beacon-followup",
+      "category": "multi_turn",
+      "prompt": "Update the active reference from the lookup. Move it to the next numbered queue.",
+      "tools": [
+        {"name": "preview_beacon_setting", "description": "Preview a proposed setting on a queue without applying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}, "queue": {"type": "integer"}}, "required": ["reference", "queue"], "additionalProperties": false}},
+        {"name": "apply_beacon_setting", "description": "Apply a setting for a returned reference on a specific queue.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}, "queue": {"type": "integer"}}, "required": ["reference", "queue"], "additionalProperties": false}},
+        {"name": "lookup_beacon_card", "description": "Look up a card's references and queue information by card label.", "parameters": {"type": "object", "properties": {"card": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["card"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "apply_beacon_setting", "arguments": {"reference": "flicker-04", "queue": 10}}
+      ],
+      "history": [
+        {"role": "user", "content": "Look up the references and queue information for cinder card."},
+        {"role": "assistant", "tool_calls": [{"id": "synthetic-history-3", "name": "lookup_beacon_card", "arguments": {"card": "cinder card"}}]},
+        {"role": "tool", "tool_call_id": "synthetic-history-3", "content": "{\"active_ref\":\"flicker-04\",\"previous_ref\":\"flicker-03\",\"queue\":9}"}
+      ]
+    },
+    {
+      "id": "v2-sieve-followup",
+      "category": "multi_turn",
+      "prompt": "Apply to the currently active entry from the lookup, keeping that entry in its reported queue.",
+      "tools": [
+        {"name": "lookup_sieve_card", "description": "Look up a card's references and queue information by card label.", "parameters": {"type": "object", "properties": {"card": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["card"], "additionalProperties": false}},
+        {"name": "apply_sieve_setting", "description": "Apply a setting for a returned reference on a specific queue.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}, "queue": {"type": "integer"}}, "required": ["reference", "queue"], "additionalProperties": false}},
+        {"name": "preview_sieve_setting", "description": "Preview a proposed setting on a queue without applying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}, "queue": {"type": "integer"}}, "required": ["reference", "queue"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "apply_sieve_setting", "arguments": {"reference": "flake-01", "queue": 10}}
+      ],
+      "history": [
+        {"role": "user", "content": "Look up the references and queue information for mural card."},
+        {"role": "assistant", "tool_calls": [{"id": "synthetic-history-4", "name": "lookup_sieve_card", "arguments": {"card": "mural card"}}]},
+        {"role": "tool", "tool_call_id": "synthetic-history-4", "content": "{\"previous\":{\"ref\":\"flake-1\",\"queue\":2},\"active\":{\"ref\":\"flake-01\",\"queue\":10}}"}
+      ]
+    },
+    {
+      "id": "v2-buffer-followup",
+      "category": "multi_turn",
+      "prompt": "Use whichever entry came back marked ready. Apply it in the queue listed on that entry.",
+      "tools": [
+        {"name": "preview_buffer_setting", "description": "Preview a proposed setting on a queue without applying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}, "queue": {"type": "integer"}}, "required": ["reference", "queue"], "additionalProperties": false}},
+        {"name": "apply_buffer_setting", "description": "Apply a setting for a returned reference on a specific queue.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}, "queue": {"type": "integer"}}, "required": ["reference", "queue"], "additionalProperties": false}},
+        {"name": "lookup_buffer_card", "description": "Look up a card's references and queue information by card label.", "parameters": {"type": "object", "properties": {"card": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["card"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "apply_buffer_setting", "arguments": {"reference": "rill-00", "queue": 3}}
+      ],
+      "history": [
+        {"role": "user", "content": "Look up the references and queue information for drizzle card."},
+        {"role": "assistant", "tool_calls": [{"id": "synthetic-history-5", "name": "lookup_buffer_card", "arguments": {"card": "drizzle card"}}]},
+        {"role": "tool", "tool_call_id": "synthetic-history-5", "content": "{\"entries\":[{\"ref\":\"rill-0\",\"state\":\"old\",\"queue\":4},{\"ref\":\"rill-00\",\"state\":\"ready\",\"queue\":3}]}"}
+      ]
+    },
+    {
+      "id": "v2-spacer-followup",
+      "category": "multi_turn",
+      "prompt": "From those two lookups, use the card whose queue was lower. Apply the setting to that card's previous reference, in a queue two lower than the one the card reported.",
+      "tools": [
+        {"name": "lookup_spacer_card", "description": "Look up a card's references and queue information by card label.", "parameters": {"type": "object", "properties": {"card": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["card"], "additionalProperties": false}},
+        {"name": "apply_spacer_setting", "description": "Apply a setting for a returned reference on a specific queue.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}, "queue": {"type": "integer"}}, "required": ["reference", "queue"], "additionalProperties": false}},
+        {"name": "preview_spacer_setting", "description": "Preview a proposed setting on a queue without applying it.", "parameters": {"type": "object", "properties": {"reference": {"type": "string", "minLength": 1, "maxLength": 64}, "queue": {"type": "integer"}}, "required": ["reference", "queue"], "additionalProperties": false}}
+      ],
+      "expected_calls": [
+        {"name": "apply_spacer_setting", "arguments": {"reference": "grit-90", "queue": 5}}
+      ],
+      "history": [
+        {"role": "user", "content": "Look up the references and queue information for flint card and shale card."},
+        {"role": "assistant", "tool_calls": [{"id": "synthetic-history-6", "name": "lookup_spacer_card", "arguments": {"card": "flint card"}}, {"id": "synthetic-history-7", "name": "lookup_spacer_card", "arguments": {"card": "shale card"}}]},
+        {"role": "tool", "tool_call_id": "synthetic-history-7", "content": "{\"active_ref\":\"grit-70\",\"previous_ref\":\"grit-07\",\"queue\":11}"},
+        {"role": "tool", "tool_call_id": "synthetic-history-6", "content": "{\"active_ref\":\"grit-09\",\"previous_ref\":\"grit-90\",\"queue\":7}"}
       ]
     }
   ]

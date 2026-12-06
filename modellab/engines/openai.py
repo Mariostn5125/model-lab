@@ -443,8 +443,9 @@ class OpenAIAdapter(EngineAdapter):
         error, unsupported = self._check(request)
         if error is not None:
             return GenerationResponse(error=error, unsupported_features=unsupported)
+        messages = []
         body: dict[str, object] = {
-            "model": request.model, "messages": [{"role": message.role, "content": message.content} for message in request.messages],
+            "model": request.model, "messages": messages,
             "stream": request.stream, "max_tokens": request.max_tokens, "temperature": request.temperature, "n": 1,
         }
         if self.capabilities.disable_prompt_cache == Support.SUPPORTED:
@@ -457,6 +458,18 @@ class OpenAIAdapter(EngineAdapter):
         if request.tool_choice is not None:
             body["tool_choice"] = request.tool_choice
         try:
+            for message in request.messages:
+                entry: dict[str, object] = {"role": message.role, "content": message.content}
+                if message.tool_calls:
+                    entry["content"] = message.content or None
+                    entry["tool_calls"] = [
+                        {"id": call.id, "type": "function", "function": {"name": call.name,
+                         "arguments": json.dumps(call.arguments, allow_nan=False, separators=(",", ":"))}}
+                        for call in message.tool_calls
+                    ]
+                if message.tool_call_id is not None:
+                    entry["tool_call_id"] = message.tool_call_id
+                messages.append(entry)
             data = json.dumps(body, allow_nan=False, separators=(",", ":")).encode("utf-8")
             if len(data) > self._max_request:
                 return GenerationResponse(error=ErrorCode.INVALID_REQUEST)
