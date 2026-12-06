@@ -36,6 +36,13 @@ are unknown. `run` supports speed, tools, reasoning, coding, and writing.
 `scout --offline` uses previously cached metadata, including stale entries with
 their age.
 
+For engines that keep selected tensors memory-mapped on SSD, use
+`fit --storage-shard 2` to select the second `--gguf` input or
+`--storage-pattern 'engram.*'` to select tensor names. Both options are
+repeatable and record `engine_mmap_storage_assumed`. The storage row counts
+tensor bytes separately from RAM and VRAM. Use `--host-page-cache-bytes` to
+budget host page cache explicitly. Its uncalibrated default is zero.
+
 For `run speed`, set the largest `--contexts` target to the model context limit
 minus `--output-tokens` and a chat-template margin. Start with a 512-token margin.
 For example, a 262,144-token limit and 128 output tokens give a top target of

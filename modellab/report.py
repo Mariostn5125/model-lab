@@ -15,7 +15,7 @@ from modellab.benchmark import GENERATOR_VERSIONS, METRICS
 from modellab.domain import CacheType, ResultStatus, RunStatus, _object
 from modellab.engines import Feature, Support
 from modellab.engines.llama_cpp import LaunchCode
-from modellab.placement import Decision
+from modellab.placement import Decision, STORAGE_ASSUMPTION, STORAGE_EXPLANATION
 from modellab.runner import report_attempts
 from modellab.suites import writing
 
@@ -62,6 +62,8 @@ _REPRODUCIBILITY_CODES = (
 _FIT_BYTE_FIELDS = ("budget_bytes", "reserved_margin_bytes", "persistent_bytes", "peak_bytes",
                     "required_bytes", "remaining_bytes")
 _FIT_ASSUMPTIONS = {
+    STORAGE_ASSUMPTION,
+    STORAGE_EXPLANATION,
     "Model metadata is unresolved; no complete memory total is available.",
     "Layer membership uses blk.N.* or model.layers.N.* names; other tensor names are global unless declared MTP heads.",
     "Only routed expert weights offload; KV follows its layer device. No GPU budgets are pooled.",
@@ -108,6 +110,7 @@ class FitDevice:
     label: str
     sizes: tuple[int | None, ...]
     decision: str | None
+    stored_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -290,10 +293,15 @@ def _fit_view(value: object, assumptions: object = None) -> Fit:
         if "host" in fit:
             devices["host"] = fit["host"]
     rows = []
-    for index, key in enumerate(sorted(devices, key=lambda name: (name == "host", name))):
+    for index, key in enumerate(sorted(devices, key=lambda name: (name in ("host", "storage"), name))):
         fields = _mapping(devices[key])
         sizes = tuple(_integer(fields.get(name), minimum=-2**63 if name == "remaining_bytes" else 0)
                       for name in _FIT_BYTE_FIELDS)
+        if key == "storage":
+            stored = _integer(_mapping(fields.get("components_bytes")).get("weights_bytes"))
+            if stored is not None:
+                rows.append(FitDevice("Storage", (None,) * len(_FIT_BYTE_FIELDS), None, stored))
+            continue
         decision = privacy.choice(fields.get("decision"), tuple(item.value for item in Decision))
         if decision is not None or any(value is not None for value in sizes):
             label = "Host" if key == "host" else f"GPU {key[4:]}" if privacy.pattern(key, r"gpu-[0-9]{1,4}") else f"Device {index + 1}"
@@ -522,9 +530,11 @@ def _fit_report(lines: list[str], fits: tuple[tuple[str | None, Fit], ...]) -> N
         if fit.assumptions:
             lines.extend(["Assumptions", "", *(f"- {_markdown(item)}" for item in fit.assumptions), ""])
         if fit.devices:
+            stored = any(device.stored_bytes is not None for device in fit.devices)
             _table(lines, ("Device", "Budget bytes", "Reserve bytes", "Persistent bytes", "Peak bytes",
-                           "Required bytes", "Remaining bytes", "Decision"),
-                   ((device.label, *device.sizes, device.decision) for device in fit.devices))
+                           "Required bytes", "Remaining bytes", *(("Stored bytes",) if stored else ()), "Decision"),
+                   ((device.label, *device.sizes, *((device.stored_bytes,) if stored else ()), device.decision)
+                    for device in fit.devices))
 
 
 def render_markdown(run: Attempt) -> str:

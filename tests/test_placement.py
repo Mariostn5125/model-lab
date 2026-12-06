@@ -140,6 +140,38 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(result.devices["host"].components_bytes["kv_bytes"], 256)
         self.assertEqual(result.devices["gpu-0"].components_bytes["kv_bytes"], 256)
 
+    def test_storage_role_moves_weights_without_moving_kv_or_requiring_expert_staging(self) -> None:
+        model, quantization = inventory()
+        plan = PlacementPlan(offload_experts="all", storage_roles=("expert",))
+        result = estimate_fit(model, quantization, profile(), context_tokens=2, plan=plan,
+                              device_allowances={"gpu-0": DeviceAllowance(20, 5)},
+                              host_allowance=HostAllowance(engine_state_bytes=7))
+        self.assertEqual(result.decision, Decision.FITS)
+        self.assertEqual(result.devices["storage"].components_bytes["weights_bytes"], 160)
+        self.assertEqual(result.devices["host"].peak_bytes, 7)
+        parts = result.devices["gpu-0"].components_bytes
+        self.assertEqual((parts["weights_bytes"], parts["kv_bytes"], parts["staging_bytes"]), (112, 512, 0))
+        self.assertEqual(sum(row.storage_bytes for row in result.assignments), 160)
+
+        incomplete = replace(model, layers=[model.layers[0], replace(model.layers[1], key_dimension=None)])
+        result = fit(incomplete, quantization, profile(), plan=plan)
+        self.assertEqual(result.decision, Decision.INCOMPLETE)
+        self.assertIsNone(result.devices["gpu-0"].components_bytes["kv_bytes"])
+        self.assertEqual(result.devices["storage"].components_bytes["weights_bytes"], 160)
+
+    def test_storage_counts_physical_bytes_even_for_tied_weights(self) -> None:
+        model, quantization = inventory()
+        model = replace(model, tensors=[replace(item, tied_to="token_embd.weight") if item.name == "output.weight" else item
+                                        for item in model.tensors])
+        plan = PlacementPlan(share_tied=True, storage_roles=("embedding", "output"))
+        result = fit(model, quantization, profile(), plan=plan)
+        self.assertEqual(result.devices["storage"].components_bytes["weights_bytes"], 32)
+        self.assertEqual(sum(row.resident_bytes for row in result.assignments), 240)
+        with self.assertRaisesRegex(ValidationError, "shared across different devices"):
+            fit(model, quantization, profile(), plan=replace(plan, storage_roles=("embedding",)))
+        with self.assertRaisesRegex(ValidationError, "unknown shard ID"):
+            fit(model, quantization, profile(), plan=PlacementPlan(storage_shards=("absent-shard",)))
+
     def test_mtp_on_counts_inventory_once_and_scales_only_buffers(self) -> None:
         model, quantization = inventory(heads=True)
         settings = MTPSettings(True, 3, head_weight_bytes=999, head_kv_bytes_per_sequence=40, draft_bytes_per_token=8)

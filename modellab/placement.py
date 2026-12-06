@@ -7,12 +7,17 @@ memory conservatively adds workspace and loading transients to resident memory.
 
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
+from fnmatch import fnmatchcase
 import json
 from math import prod
 import re
 
-from modellab.domain import CacheType, HardwareProfile, Model, Quantization, ValidationError
-from modellab.fit import MAX_BYTES, UnsupportedCacheError, account_kv, account_weights
+from modellab.domain import CacheType, HardwareProfile, Model, Quantization, Tensor, TensorStorage, ValidationError
+from modellab.fit import MAX_BYTES, UnsupportedCacheError, account_kv, account_weights, tensor_weight
+
+
+STORAGE_ASSUMPTION = "engine_mmap_storage_assumed"
+STORAGE_EXPLANATION = "Storage totals cover tensor bytes on disk. The host page-cache allowance is uncalibrated."
 
 
 class Decision(StrEnum):
@@ -28,6 +33,13 @@ class PlacementPlan:
     layer_devices: dict[int, str] = field(default_factory=dict)
     offload_experts: str = "none"  # none, all, or inclusive zero-based N-M.
     share_tied: bool = False
+    storage_shards: tuple[str, ...] = ()
+    storage_patterns: tuple[str, ...] = ()
+    storage_roles: tuple[str, ...] = ()
+
+    @property
+    def uses_storage(self) -> bool:
+        return bool(self.storage_shards or self.storage_patterns or self.storage_roles)
 
 
 @dataclass(frozen=True)
@@ -43,6 +55,7 @@ class HostAllowance:
     pinned_staging_bytes: int | None = None  # Not needed without expert offload.
     engine_state_bytes: int | None = None
     loading_bytes: int | None = 0
+    page_cache_bytes: int | None = 0
 
 
 @dataclass(frozen=True)
@@ -65,18 +78,19 @@ class TensorAssignment:
     resident_bytes: int
     shared_with: str | None
     unloaded: bool
+    storage_bytes: int = 0
 
 
 @dataclass(frozen=True)
 class DeviceFit:
-    budget_bytes: int
-    reserved_margin_bytes: int
+    budget_bytes: int | None  # Storage has no configured budget.
+    reserved_margin_bytes: int | None
     components_bytes: dict[str, int | None]
     persistent_bytes: int | None
     peak_bytes: int | None
     required_bytes: int | None  # Peak plus reserved margin, counted exactly once.
     remaining_bytes: int | None
-    decision: Decision
+    decision: Decision | None
     reasons: list[str]
 
 
@@ -87,7 +101,7 @@ class FitReport:
     context_tokens: int
     kv_context_tokens: int
     concurrency: int
-    devices: dict[str, DeviceFit]  # Includes host, whose reserved margin is zero.
+    devices: dict[str, DeviceFit]  # GPU/host budgets and optional storage usage.
     assignments: tuple[TensorAssignment, ...]
     layer_devices: dict[int, str]
     mtp: MTPSettings
@@ -144,6 +158,41 @@ def _tensor_layer(name: str) -> int | None:
     return int(match[1]) if match else None
 
 
+def storage_weights(plan: PlacementPlan, tensors: list[Tensor], storage: list[TensorStorage]) -> dict[str, int]:
+    """Select physical tensor bytes by shard ID, case-sensitive glob, or exact role."""
+    for selectors in (plan.storage_shards, plan.storage_patterns, plan.storage_roles):
+        if not isinstance(selectors, tuple) or any(not isinstance(item, str) or not item for item in selectors):
+            raise ValidationError("storage selectors must be tuples of nonempty strings")
+    if not plan.uses_storage:
+        return {}
+    formats = {entry.tensor_name: entry for entry in storage}
+    shard_ids = set(plan.storage_shards)
+    if shard_ids - {entry.shard_id for entry in storage}:
+        raise ValidationError("storage placement references an unknown shard ID")
+    roles = set(plan.storage_roles)
+    selected = {}
+    for tensor in tensors:
+        entry = formats.get(tensor.name)
+        if entry is None:
+            raise ValidationError("missing storage entry in tensor inventory")
+        if (entry.shard_id in shard_ids or tensor.role in roles
+                or any(fnmatchcase(tensor.name, pattern) for pattern in plan.storage_patterns)):
+            # Runtime tied sharing does not change the bytes in the file.
+            selected[tensor.name] = tensor_weight(tensor, entry).bytes.stored_bytes
+    return selected
+
+
+def _storage_result(weights: dict[str, int]) -> DeviceFit:
+    return DeviceFit(None, None, {"weights_bytes": _sum(*weights.values())}, None, None, None, None, None, [])
+
+
+def _gpu_ids(profile: HardwareProfile) -> set[str]:
+    ids = {gpu.id for gpu in profile.gpus}
+    if ids & {"host", "storage"}:
+        raise ValidationError("GPU IDs 'host' and 'storage' are reserved placement targets")
+    return ids
+
+
 def _device_result(budget: int, margin: int, components: dict[str, int | None],
                    reasons: list[str]) -> DeviceFit:
     _integer(budget, "budget_bytes")
@@ -171,22 +220,30 @@ def _overall(devices: dict[str, DeviceFit]) -> Decision:
 
 def incomplete_fit(profile: HardwareProfile, *, context_tokens: int, concurrency: int,
                    mtp: MTPSettings, reason: str,
-                   gguf_tensor_bytes_by_shard: dict[str, int] | None = None) -> FitReport:
+                   gguf_tensor_bytes_by_shard: dict[str, int] | None = None,
+                   mapped_weights: dict[str, int] | None = None, page_cache_bytes: int | None = 0) -> FitReport:
     """An unresolved metadata reader must not turn into a plausible zero estimate."""
     profile.__post_init__()
-    if any(gpu.id == "host" for gpu in profile.gpus):
-        raise ValidationError("GPU id 'host' is reserved for host RAM")
+    _gpu_ids(profile)
     if context_tokens is None or concurrency is None:
         raise ValidationError("context_tokens and concurrency are required")
     _integer(context_tokens, "context_tokens")
     _integer(concurrency, "concurrency", minimum=1)
+    _integer(page_cache_bytes, "page_cache_bytes")
     devices = {gpu.id: _device_result(gpu.usable_vram_bytes, gpu.reserved_margin_bytes,
                                      {"weights_bytes": None, "kv_bytes": None}, [reason]) for gpu in profile.gpus}
-    devices["host"] = _device_result(profile.host_ram_budget_bytes, 0, {"engine_state_bytes": None}, [reason])
+    devices["host"] = _device_result(profile.host_ram_budget_bytes, 0,
+                                     {"engine_state_bytes": None, "page_cache_bytes": page_cache_bytes}, [reason])
     assumptions = ["Model metadata is unresolved; no complete memory total is available."]
     if gguf_tensor_bytes_by_shard is not None:
         assumptions.append("GGUF stored tensor bytes exclude padding and do not determine runtime placement or KV/state.")
-    return FitReport(None, profile.id, context_tokens, context_tokens, concurrency, devices, (), {}, mtp,
+    assignments = ()
+    if mapped_weights is not None:
+        devices["storage"] = _storage_result(mapped_weights)
+        assumptions.extend((STORAGE_ASSUMPTION, STORAGE_EXPLANATION))
+        assignments = tuple(TensorAssignment(name, "storage", None, 0, None, False, size)
+                            for name, size in sorted(mapped_weights.items()))
+    return FitReport(None, profile.id, context_tokens, context_tokens, concurrency, devices, assignments, {}, mtp,
                      Decision.INCOMPLETE, assumptions, [reason], gguf_tensor_bytes_by_shard=gguf_tensor_bytes_by_shard)
 
 
@@ -205,6 +262,8 @@ def estimate_fit(model: Model, quantization: Quantization, profile: HardwareProf
     other tensors are global and go to default_device. Explicit per_layer maps
     must cover all layers. Only routed expert weights offload, never routers or
     shared experts; their layer KV remains on the layer's assigned device.
+    Storage selectors override weight placement only. The caller asserts that
+    selected tensors stay on disk, with host page cache budgeted separately.
 
     MTP inventory weights take precedence over a supplied fallback. Head KV is a
     caller-supplied all-head byte amount per sequence at this context; draft bytes
@@ -224,9 +283,7 @@ def estimate_fit(model: Model, quantization: Quantization, profile: HardwareProf
     plan, mtp = plan or PlacementPlan(), mtp or MTPSettings()
     host_allowance = host_allowance or HostAllowance()
     allowances = dict(device_allowances or {})
-    gpu_ids = {gpu.id for gpu in profile.gpus}
-    if "host" in gpu_ids:
-        raise ValidationError("GPU id 'host' is reserved for host RAM")
+    gpu_ids = _gpu_ids(profile)
     destinations = gpu_ids | {"host"}
     default = plan.default_device if plan.default_device is not None else profile.gpus[0].id
     if default not in gpu_ids:
@@ -267,6 +324,7 @@ def estimate_fit(model: Model, quantization: Quantization, profile: HardwareProf
     else:
         offloaded_layers = layer_range(plan.offload_experts, indices)
     weights = account_weights(model.tensors, quantization.tensors, share_tied=plan.share_tied)
+    mapped = storage_weights(plan, model.tensors, quantization.tensors)
     tensors = {tensor.name: tensor for tensor in model.tensors}
     if len(set(mtp.head_tensor_names)) != len(mtp.head_tensor_names) or set(mtp.head_tensor_names) - tensors.keys():
         raise ValidationError("MTP head tensor names must be unique inventory entries")
@@ -280,7 +338,9 @@ def estimate_fit(model: Model, quantization: Quantization, profile: HardwareProf
             raise ValidationError(f"tensor {tensor.name} references an absent layer")
         tensor_layers[tensor.name] = index
         device = layer_devices[index] if index in layer_devices else default
-        if tensor.name in heads:
+        if tensor.name in mapped:
+            device = "storage"
+        elif tensor.name in heads:
             device = mtp_device
         elif tensor.role == "expert":
             if index is None:
@@ -299,7 +359,7 @@ def estimate_fit(model: Model, quantization: Quantization, profile: HardwareProf
         for device in sorted(destinations)
     }
     reasons: dict[str, list[str]] = {device: [] for device in destinations}
-    active = set(layer_devices.values()) | set(placement.values())
+    active = set(layer_devices.values()) | (set(placement.values()) & destinations)
     if not model.tensors:
         reasons[default].append("missing tensor inventory")
     elif sum(prod(tensor.shape) for tensor in model.tensors) < model.total_parameters:
@@ -310,6 +370,9 @@ def estimate_fit(model: Model, quantization: Quantization, profile: HardwareProf
         name, device = weight.tensor_name, placement[weight.tensor_name]
         owner = weight.shared_with or name
         unloaded = name in heads and not mtp.enabled and mtp.unload_heads_when_disabled and owner not in base_owners
+        if device == "storage":
+            assignments.append(TensorAssignment(name, device, tensor_layers[name], 0, weight.shared_with, unloaded, mapped[name]))
+            continue
         resident = 0 if unloaded else weight.bytes.allocated_bytes
         component = "mtp_inventory_weights_bytes" if name in heads else "weights_bytes"
         previous = components[device][component]
@@ -358,6 +421,7 @@ def estimate_fit(model: Model, quantization: Quantization, profile: HardwareProf
     components["host"].update(
         pinned_staging_bytes=host_allowance.pinned_staging_bytes if staging_devices else (host_allowance.pinned_staging_bytes or 0),
         engine_state_bytes=host_allowance.engine_state_bytes, loading_bytes=host_allowance.loading_bytes,
+        page_cache_bytes=host_allowance.page_cache_bytes,
     )
     if model.context_limit_tokens == 0 or max(kv_context, allocated_context_tokens or 0) > model.context_limit_tokens:
         for device in active | {"host"}:
@@ -380,5 +444,9 @@ def estimate_fit(model: Model, quantization: Quantization, profile: HardwareProf
         *(f"KV calculation: {assumption}" for assumption in kv_assumptions),
     ]
     report_reasons = [f"{device}: {reason}" for device, result in devices.items() for reason in result.reasons]
+    decision = _overall(devices)
+    if plan.uses_storage:
+        devices["storage"] = _storage_result(mapped)
+        assumptions.extend((STORAGE_ASSUMPTION, STORAGE_EXPLANATION))
     return FitReport(model.id, profile.id, context_tokens, kv_context, concurrency, devices, tuple(assignments),
-                     layer_devices, mtp, _overall(devices), assumptions, report_reasons)
+                     layer_devices, mtp, decision, assumptions, report_reasons)

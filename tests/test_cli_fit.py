@@ -115,6 +115,63 @@ class FitCliTests(unittest.TestCase):
         self.assertIn("GGUF input 2", wrong_size.stderr)
         self.assertIn("final alignment", wrong_size.stderr)
 
+    def test_storage_opt_in_by_input_shard_or_glob_with_host_page_cache(self) -> None:
+        split = [("split.count", 2, 2), ("split.tensors.count", 5, 3)]
+        # Supply the shard whose GGUF split.no is 1 first on the command line.
+        self.gguf.write_bytes(gguf(split + [("split.no", 2, 1)], [
+            ("engram.lookup.weight", (32, 257), 1, 0), ("index.weight", (1,), 1, 16448),
+        ]).data)
+        second = self.directory / "core.gguf"
+        second.write_bytes(gguf(dense_entries() + split + [("split.no", 2, 0)], [
+            ("token_embd.weight", (32, 8), 1, 0),
+        ]).data)
+        args = (*self.complete, "--gguf", str(second))
+        baseline = self.run_fit(*args, "--json")
+        self.assertEqual(baseline.returncode, 1, baseline.stderr)
+        self.assertNotIn("storage", json.loads(baseline.stdout)["devices"])
+
+        shard_args = (*args, "--storage-shard", "1")
+        result = self.run_fit(*shard_args, "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        devices = report["devices"]
+        self.assertIn("engine_mmap_storage_assumed", report["assumptions"])
+        self.assertEqual(devices["storage"]["components_bytes"], {"weights_bytes": 16450})
+        self.assertIsNone(devices["storage"]["budget_bytes"])
+        self.assertIsNone(devices["storage"]["decision"])
+        self.assertIsNone(devices["storage"]["persistent_bytes"])
+        self.assertEqual(devices["gpu-0"]["components_bytes"]["weights_bytes"], 512)
+        self.assertEqual(devices["gpu-0"]["components_bytes"]["kv_bytes"], 192)
+        self.assertEqual(devices["host"]["peak_bytes"], 0)
+        self.assertEqual(devices["host"]["components_bytes"]["page_cache_bytes"], 0)
+        self.assertEqual({row["name"]: (row["device"], row["resident_bytes"], row["storage_bytes"])
+                          for row in report["assignments"]}, {
+                              "engram.lookup.weight": ("storage", 0, 16448), "index.weight": ("storage", 0, 2),
+                              "token_embd.weight": ("gpu-0", 512, 0),
+                          })
+
+        glob = self.run_fit(*args, "--storage-pattern", "engram.*", "--host-page-cache-bytes", "8192", "--json")
+        self.assertEqual(glob.returncode, 0, glob.stderr)
+        devices = json.loads(glob.stdout)["devices"]
+        self.assertEqual(devices["storage"]["components_bytes"]["weights_bytes"], 16448)
+        self.assertEqual(devices["gpu-0"]["components_bytes"]["weights_bytes"], 544)
+        self.assertEqual(devices["host"]["components_bytes"]["page_cache_bytes"], 8192)
+        self.assertEqual(devices["host"]["remaining_bytes"], 0)
+        over = self.run_fit(*shard_args, "--host-page-cache-bytes", "8193", "--json")
+        self.assertEqual(over.returncode, 1, over.stderr)
+        self.assertEqual(json.loads(over.stdout)["devices"]["host"]["remaining_bytes"], -1)
+
+        table = self.run_fit(*shard_args, "--host-page-cache-bytes", "11")
+        self.assertEqual(table.returncode, 0, table.stderr)
+        storage_row, = [line for line in table.stdout.splitlines() if line.startswith("storage ")]
+        self.assertEqual(storage_row.split(), ["storage", "16450", *(["n/a"] * 6)])
+        self.assertIn("Host page-cache allowance: 11 bytes (uncalibrated)", table.stdout)
+        self.assertIn("engine_mmap_storage_assumed", table.stdout)
+        for index in ("0", "3"):
+            invalid = self.run_fit(*args, "--storage-shard", index)
+            self.assertEqual(invalid.returncode, 2)
+            self.assertIn("1-based position", invalid.stderr)
+
     def test_unknown_hybrid_reports_split_weights_and_unresolved_kv(self) -> None:
         common = [("split.count", 2, 2), ("split.tensors.count", 5, 2)]
         first = gguf(common + [("general.architecture", 8, "synthetic-hybrid"), ("split.no", 2, 0)],
@@ -124,12 +181,14 @@ class FitCliTests(unittest.TestCase):
         second_path = self.directory / "second.head"
         second_path.write_bytes(second.data[:second.directory_end])
         result = self.run_fit(*self.complete, "--gguf", str(second_path), "--file-bytes", str(len(first.data)),
-                              "--file-bytes", str(len(second.data)), "--json")
+                              "--file-bytes", str(len(second.data)), "--storage-shard", "2", "--json")
         self.assertEqual(result.returncode, 3, result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report["reasons"], ["unsupported_architecture_kv"])
         self.assertEqual(report["decision"], "incomplete")
         self.assertEqual(report["gguf_tensor_bytes_by_shard"], {"shard-0": 72, "shard-1": 116})
+        self.assertEqual(report["devices"]["storage"]["components_bytes"]["weights_bytes"], 116)
+        self.assertIn("engine_mmap_storage_assumed", report["assumptions"])
         self.assertIsNone(report["devices"]["gpu-0"]["components_bytes"]["kv_bytes"])
         self.assertIsNone(report["devices"]["gpu-0"]["peak_bytes"])
 

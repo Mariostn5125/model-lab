@@ -29,10 +29,10 @@ from modellab.domain import CacheType, ExperimentSettings, HardwareProfile, Metr
 from modellab.fit import MAX_BYTES, account_weights
 from modellab.golden import extract_golden, extract_golden_shards
 from modellab.metadata import UnresolvedMetadata, load_gguf, normalize_gguf
-from modellab.metadata.gguf import GGUFError, gguf_weight_inventory, reconcile_gguf_size
+from modellab.metadata.gguf import GGUFError, gguf_shard_info, gguf_weight_inventory, reconcile_gguf_size
 from modellab.placement import (
     Decision, DeviceAllowance, FitReport, HostAllowance, MTPSettings, PlacementPlan,
-    estimate_fit, incomplete_fit, layer_range,
+    estimate_fit, incomplete_fit, layer_range, storage_weights,
 )
 
 
@@ -151,6 +151,10 @@ def _fit_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--layer-device", action="append", default=[], metavar="RANGE=DEVICE",
                         help="Inclusive N or N-M range mapped to GPU id or host; repeat and cover all layers.")
     parser.add_argument("--offload-experts", default="none", metavar="all|none|N-M", help="Offload routed expert weights only.")
+    parser.add_argument("--storage-shard", action="append", type=_bytes, default=[], metavar="N",
+                        help="Assume the engine mmaps this shard on storage. Repeat with 1-based positions in the --gguf list.")
+    parser.add_argument("--storage-pattern", action="append", default=[], metavar="GLOB",
+                        help="Assume matching tensor names stay mmap-backed on storage. Repeat for more patterns.")
     parser.add_argument("--share-tied", action="store_true", help="Assert that the engine shares compatible tied weights.")
     for name in ("workspace", "allocator", "gpu-staging", "gpu-loading"):
         parser.add_argument(f"--{name}-bytes", action="append", default=[], metavar="GPU=BYTES",
@@ -158,6 +162,8 @@ def _fit_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--host-pinned-bytes", type=_bytes, help="Pinned staging; required when GPU experts are offloaded.")
     parser.add_argument("--host-engine-bytes", type=_bytes, help="Resident host engine state; omission means unknown.")
     parser.add_argument("--host-loading-bytes", type=_bytes, default=0, help="Additional peak host loading copies (default: 0).")
+    parser.add_argument("--host-page-cache-bytes", type=_bytes, default=0,
+                        help="Uncalibrated page-cache allowance charged to host RAM (default: 0).")
     parser.add_argument("--mtp", choices=("on", "off"), default="off")
     parser.add_argument("--speculative-tokens", type=_bytes, help="Defaults to 1 with MTP on, 0 with MTP off.")
     parser.add_argument("--mtp-device", help="Device for MTP heads and buffers; defaults to --device.")
@@ -204,6 +210,8 @@ def _fit(args: argparse.Namespace) -> FitReport:
         raise ValidationError("enabled MTP requires positive speculative-tokens")
     if args.file_bytes is not None and len(args.file_bytes) != len(args.gguf):
         raise ValidationError("provide one --file-bytes for each --gguf")
+    if any(not 1 <= number <= len(args.gguf) for number in args.storage_shard):
+        raise ValidationError("--storage-shard must be a 1-based position in the --gguf list")
     sizes = args.file_bytes if args.file_bytes is not None else [None] * len(args.gguf)
     shards = []
     for number, (path, file_size) in enumerate(zip(args.gguf, sizes, strict=True), 1):
@@ -214,7 +222,10 @@ def _fit(args: argparse.Namespace) -> FitReport:
         except GGUFError as error:
             raise GGUFError(f"GGUF input {number}: {error}") from error
         shards.append(shard)
+    plan = PlacementPlan(storage_patterns=tuple(args.storage_pattern))
     try:
+        plan = replace(plan, storage_shards=tuple(f"shard-{gguf_shard_info(shards[number - 1])[0]}"
+                                                   for number in args.storage_shard))
         # Metadata-only reads cannot supply a full payload hash or pinned revision.
         # These explicit unverified sentinels are not fabricated artifact digests.
         model, quantization = normalize_gguf(
@@ -224,12 +235,17 @@ def _fit(args: argparse.Namespace) -> FitReport:
         )
     except UnresolvedMetadata as error:
         weights = None
+        mapped = None
         if error.reason != "incomplete_shards":
-            inventory = account_weights(*gguf_weight_inventory(shards))
+            tensors, formats = gguf_weight_inventory(shards)
+            inventory = account_weights(tensors, formats)
             weights = {shard_id: amount.stored_bytes for shard_id, amount in inventory.by_shard.items()} or None
+            if plan.uses_storage:
+                mapped = storage_weights(plan, tensors, formats)
         reason = error.reason if error.reason == "unsupported_architecture_kv" else str(error)
         return incomplete_fit(profile, context_tokens=args.context, concurrency=args.concurrency, mtp=mtp,
-                              reason=reason, gguf_tensor_bytes_by_shard=weights)
+                              reason=reason, gguf_tensor_bytes_by_shard=weights, mapped_weights=mapped,
+                              page_cache_bytes=args.host_page_cache_bytes)
     layer_devices: dict[int, str] = {}
     for item in args.layer_device:
         selected, separator, device = item.partition("=")
@@ -239,13 +255,14 @@ def _fit(args: argparse.Namespace) -> FitReport:
         if indices & layer_devices.keys():
             raise ValidationError("layer-device ranges overlap")
         layer_devices.update({index: device for index in indices})
-    plan = PlacementPlan("per_layer" if args.layer_device else "single_gpu", args.device,
-                         layer_devices, args.offload_experts, args.share_tied)
+    plan = replace(plan, policy="per_layer" if args.layer_device else "single_gpu", default_device=args.device,
+                   layer_devices=layer_devices, offload_experts=args.offload_experts, share_tied=args.share_tied)
     report = estimate_fit(
         model, quantization, profile, context_tokens=args.context, concurrency=args.concurrency,
         key_cache_type=args.kv_type, value_cache_type=args.kv_value_type or args.kv_type,
         plan=plan, device_allowances=allowances,
-        host_allowance=HostAllowance(args.host_pinned_bytes, args.host_engine_bytes, args.host_loading_bytes), mtp=mtp,
+        host_allowance=HostAllowance(args.host_pinned_bytes, args.host_engine_bytes, args.host_loading_bytes,
+                                     args.host_page_cache_bytes), mtp=mtp,
         allocated_context_tokens=args.allocated_context, page_size_tokens=args.page_size,
         cache_alignment_bytes=args.cache_alignment, reclaims_window=args.reclaims_window,
     )
@@ -259,13 +276,24 @@ def _print_fit(report: FitReport) -> None:
         for shard_id, stored_bytes in report.gguf_tensor_bytes_by_shard.items():
             print(f"GGUF {shard_id} stored tensor bytes: {stored_bytes}")
     print("All amounts are bytes; required = peak + reserved margin.")
-    print(f"{'Device':<14} {'Budget':>14} {'Persistent':>14} {'Peak':>14} {'Reserve':>14} {'Remaining':>14}  Decision")
+    show_storage = "storage" in report.devices
+    stored_heading = f"{'Stored':>14} " if show_storage else ""
+    print(f"{'Device':<14} {stored_heading}{'Budget':>14} {'Persistent':>14} {'Peak':>14} {'Reserve':>14} {'Remaining':>14}  Decision")
     for device, result in report.devices.items():
-        values = [str(value) if value is not None else "unknown" for value in (
+        sizes = (
             result.budget_bytes, result.persistent_bytes, result.peak_bytes,
             result.reserved_margin_bytes, result.remaining_bytes,
-        )]
-        print(f"{device:<14} " + " ".join(f"{value:>14}" for value in values) + f"  {result.decision.value.replace('_', ' ')}")
+        )
+        missing = "n/a" if device == "storage" else "unknown"
+        values = [str(value) if value is not None else missing for value in sizes]
+        if show_storage:
+            values.insert(0, str(result.components_bytes["weights_bytes"]) if device == "storage" else "n/a")
+        decision = result.decision.value.replace("_", " ") if result.decision is not None else "n/a"
+        print(f"{device:<14} " + " ".join(f"{value:>14}" for value in values) + f"  {decision}")
+    page_cache = report.devices["host"].components_bytes["page_cache_bytes"]
+    if show_storage or page_cache:
+        allowance = "unknown" if page_cache is None else f"{page_cache} bytes"
+        print(f"Host page-cache allowance: {allowance} (uncalibrated)")
     for reason in report.reasons:
         print(f"Reason: {reason}")
     for assumption in report.assumptions:

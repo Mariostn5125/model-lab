@@ -101,6 +101,19 @@ class ReportTests(unittest.TestCase):
         self.assertIn("The candidate model judged its own writing",
                       (self.runs / WRITING / "report.md").read_text())
 
+    def test_fit_report_shows_storage_bytes_as_an_engine_assumption(self) -> None:
+        record = deepcopy(RECORDS[0])
+        fit = record["manifest"]["fit"]
+        fit["assumptions"].append("engine_mmap_storage_assumed")
+        fit["devices"]["storage"] = {"components_bytes": {"weights_bytes": 16450}, "budget_bytes": None,
+                                     "persistent_bytes": None, "decision": None}
+        self.populate([record])
+        self.cli("--run", OLD)
+        markdown = (self.runs / OLD / "report.md").read_text()
+        self.assertIn("engine_mmap_storage_assumed", markdown)
+        self.assertIn("| Remaining bytes | Stored bytes | Decision |", markdown)
+        self.assertIn("| Storage | n/a | n/a | n/a | n/a | n/a | n/a | 16450 | n/a |", markdown)
+
     def test_run_option_limits_markdown_and_keeps_cross_run_csv(self) -> None:
         out = self.area / "rendered"
         table = self.area / "table.csv"

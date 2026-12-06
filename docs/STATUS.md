@@ -587,6 +587,19 @@
   `cache_prompt` verifies nonce coverage, rejection, and aggregate exclusion.
   `./check.sh` passed with 305 tests passing and 45 environment-dependent skips.
 
+- Fit placement plans can send selected tensor weights to the storage tier by
+  shard ID, case-sensitive name glob, or exact role. CLI storage placement is
+  opt-in through `--storage-shard` and `--storage-pattern`. Shard positions refer
+  to the 1-based command-line input order. The result records
+  `engine_mmap_storage_assumed` and reports stored tensor bytes separately from
+  GPU and host memory budgets. Storage totals cover tensor payload and block
+  overhead. Disk capacity is unassessed.
+- `--host-page-cache-bytes` charges the uncalibrated page-cache allowance to
+  host RAM and defaults to zero. KV and recurrent state retain their GPU or
+  host placement. Unresolved geometry still yields an incomplete verdict, with
+  storage bytes reported when the tensor directory is complete. `./check.sh`
+  passed with 309 tests passing and 45 environment-dependent skips.
+
 ## Next
 
 - Compare strong local models on v2 to measure how well the new cases separate
