@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from modellab.benchmark import GENERATOR_VERSIONS, METRICS, PREFIX_CACHE_REUSE
 from modellab.domain import ExperimentSettings, Metric, Result, ResultStatus
 from modellab.engines import ErrorCode, Feature, Support
+from modellab.errors import UserError
 
 WORKSPACE = Path(__file__).resolve().parents[1]
 DEFAULT_MIN_COUNT = 5
@@ -25,6 +26,7 @@ ATTEMPT_ID = re.compile(r"run-[0-9a-f]{32}")
 CACHE_POLICIES = ("disabled", "distinct_prompts", "uncontrolled")
 MODES = ("off", "on", "uncontrolled")
 SUITES = ("speed", "reasoning", "tools", "rp")
+ENGINE_LABELS = ("llamacpp", "ik_llamacpp", "strata", "onecat_vllm")
 SUITE_COUNTS = ("case_count", "evaluated_count", "passed_count", "wrong_count", "invalid_outputs",
                 "failure_count", "unsupported_count", "unattempted_count")
 TOOL_COMPONENTS = ("function_choice", "required_calls", "arguments_valid", "arguments_match")
@@ -42,10 +44,12 @@ RP_CHECKS = ("non_empty", "length", "spoken_lines", "addressed_character_answers
              "required_facts")
 RP_JUDGE_CRITERIA = ("in_character", "scenario_adherence", "continuity", "prose_quality")
 RP_RUBRIC_VERSION = "rp-rubric-v1"
-RP_JUDGE_MAX_TOKENS = 384
+RP_JUDGE_MAX_TOKENS = 2048
+RP_JUDGE_ERRORS = ("truncated", "no_json", "schema")
 RP_METRICS = {**dict.fromkeys(SUITE_COUNTS, "count"), "pass_rate": "fraction",
               **{name + "_pass_rate": "fraction" for name in RP_CHECKS}, "judge_error": "count",
-              "judge_scored_count": "count", **{name + "_score": "score" for name in RP_JUDGE_CRITERIA}}
+              "judge_scored_count": "count", **{name + "_score": "score" for name in RP_JUDGE_CRITERIA},
+              **{f"judge_error_{reason}": "count" for reason in RP_JUDGE_ERRORS}}
 RUN_CODES = {"interrupted", "runner_error", "incomplete_suite", "incomplete_matrix"}
 SPEED_ERRORS = {code.value for code in ErrorCode} | {
     "observed_input_exceeds_context_reserve", "input_length_mismatch", "output_length_mismatch", PREFIX_CACHE_REUSE,
@@ -66,7 +70,7 @@ def _resolve(path: Path, *, inside: bool, strict: bool) -> Path:
             raise ValueError
         return resolved
     except (OSError, RuntimeError, ValueError):
-        raise ValueError("invalid run path or path crosses the workspace boundary") from None
+        raise UserError("invalid run path or path crosses the workspace boundary") from None
 
 
 def output_root(path: Path | None) -> Path:
@@ -112,9 +116,9 @@ def open_case(path: Path, *, single_link: bool = False) -> Iterator[BinaryIO]:
         try:
             status = os.fstat(fd)
             if not S_ISREG(status.st_mode):
-                raise ValueError("case path must be a regular file")
+                raise UserError("case path must be a regular file")
             if single_link and status.st_nlink != 1:
-                raise ValueError("linked files are not allowed")
+                raise UserError("linked files are not allowed")
             handle = os.fdopen(fd, "rb")
         except BaseException:
             os.close(fd)
@@ -156,7 +160,7 @@ def _private_networks(cidrs: Iterable[str]) -> tuple[Network, ...]:
             if not any(network.version == allowed.version and network.subnet_of(allowed) for allowed in _ALLOWED_NETWORKS):
                 raise ValueError
         except ValueError:
-            raise ValueError("private endpoint networks must be CIDRs entirely within private or loopback space") from None
+            raise UserError("private endpoint networks must be CIDRs entirely within private or loopback space") from None
         networks.append(network)
     return tuple(networks)
 
@@ -177,7 +181,7 @@ def local_endpoint(url: str | None) -> tuple[str, str, int | None, str]:
         path = parts.path.rstrip("/")
         return parts.scheme, str(ip), parts.port, path if path.endswith("/v1") else path + "/v1"
     except (TypeError, ValueError):
-        raise ValueError("private cases require an explicit permitted IP endpoint or managed engine") from None
+        raise UserError("private cases require an explicit permitted IP endpoint or managed engine") from None
 
 
 @contextmanager

@@ -10,7 +10,7 @@ from statistics import mean
 from modellab import privacy
 from modellab.benchmark import CaseTimings
 from modellab.domain import CacheType, ExperimentSettings, HardwareProfile, Metric, Result, ResultStatus
-from modellab.engines import EngineAdapter, GenerationRequest, Message
+from modellab.engines import EngineAdapter, FinishReason, GenerationRequest, GenerationResponse, Message
 from modellab.engines.openai import OpenAIAdapter
 from modellab.runner import ArtifactDigests, RunJournal
 from modellab.sampling import Sampling
@@ -33,6 +33,12 @@ _SPEECH = re.compile(r'"[^"\n]+"|“[^”\n]+”')
 _SPEAKING = r"(?:says?|replies|replied|asks?|asked|answers?|answered|speaks?|said|whispers?|whispered|calls?|called)"
 _NAME = r"[A-Z][a-z]+(?:[-'][A-Z]?[a-z]+)?"
 _ATTRIBUTED_NAMES = re.compile(rf"(?:^|[\n“\"])[ \t]*({_NAME})\s*:|\b({_NAME})\s+{_SPEAKING}\b", re.MULTILINE)
+_PRONOUN = r"(?:she|he|they|it)"
+_PRONOUN_SPEAKER = re.compile(rf"\s*[,—-]?\s*(?:{_PRONOUN}\s+{_SPEAKING}|{_SPEAKING}\s+{_PRONOUN})\b", re.I)
+_FENCES = re.compile(r"^[ \t]*```(?:json)?[ \t]*\r?$", re.I | re.M)
+_JSON_START = re.compile(r"[\[{]")
+_JUDGE_DECODER = json.JSONDecoder()
+_MAX_JUDGE_OBJECT_CHARS = 8192
 _WORLD_CUES = ("door", "floor", "light", "air", "wind", "wall", "ground", "room", "street", "sky", "water",
                "stone", "rain", "gate", "path", "window", "lantern", "deck", "lift", "hall")
 
@@ -79,6 +85,13 @@ class RPCase:
 class JudgeVerdict:
     scores: dict[str, int]
     reason: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class JudgeReply:
+    verdict: JudgeVerdict | None
+    error: str | None
+    raw: str | None = field(default=None, repr=False)
 
 
 def _words(value: object, *, maximum: int = 32) -> tuple[str, ...]:
@@ -170,6 +183,31 @@ def _attributed(reply: str, speech: re.Match[str], name: str) -> bool:
                 or re.match(rf"\s*[,—-]?\s*(?:{label}\s+{_SPEAKING}|{_SPEAKING}\s+{label})\b", after, re.I))
 
 
+def _addressed_answers(case: RPCase, addressed: str, reply: str, first: re.Match[str]) -> bool:
+    before = reply[:first.start()]
+    after = reply[first.end():].split("\n", 1)[0]
+    names = {char.name for char in case.characters} | {case.user_persona}
+    names.update(match[1] or match[2] for match in _ATTRIBUTED_NAMES.finditer(before + "\n" + after))
+    named_others = {name for name in names if name.casefold() != addressed.casefold()
+                    and not re.fullmatch(_PRONOUN, name, re.I)}
+    if any(_attributed(reply, first, name) for name in named_others):
+        return False
+    if _attributed(reply, first, addressed):
+        return True
+    mentions = list(re.finditer(r"(?<!\w)" + re.escape(addressed) + r"(?!\w)", before, re.I))
+    if not mentions:
+        return False
+    intervening = before[mentions[-1].end():]
+    if not any(_contains(intervening, name) for name in named_others):
+        return True
+    if not _PRONOUN_SPEAKER.match(after):
+        return False
+    # A name mentioned as an object does not override the addressed speaker.
+    # A different named subject at the start of a narration clause does.
+    return not any(re.search(rf"(?:^|[.!?;,:\n])\s*(?:then\s+)?{re.escape(name)}(?!\w)", intervening, re.I)
+                   for name in named_others)
+
+
 def _sixgrams(value: str) -> set[tuple[str, ...]]:
     words = re.findall(r"\b\w+\b", value.casefold())
     return set(zip(*(words[index:] for index in range(6))))
@@ -200,7 +238,7 @@ def evaluate(case: RPCase, reply: str) -> dict[str, bool | None]:
         "non_empty": bool(reply),
         "length": check.min_chars <= len(reply) <= check.max_chars,
         "spoken_lines": bool(speech),
-        "addressed_character_answers": (bool(speech and _attributed(reply, speech[0], check.addressed_name))
+        "addressed_character_answers": (bool(speech and _addressed_answers(case, check.addressed_name, reply, speech[0]))
                                         if check.addressed_name else None),
         "world_action_narration": world if case.turn_type == "world_action" else None,
         "no_speaking_for_persona": (not re.search(rf"(?<!\w){persona}\s+{_SPEAKING}\b", reply, re.I)
@@ -224,9 +262,9 @@ def messages(case: RPCase) -> tuple[Message, ...]:
     return (Message("system", system), *history, Message("user", case.test_turn))
 
 
-def parse_judge(reply: str) -> JudgeVerdict | None:
+def _judge_object(reply: str) -> JudgeVerdict | None:
     try:
-        row = fields(json.loads(text(reply, 4096), object_pairs_hook=_pairs, parse_constant=_constant),
+        row = fields(json.loads(reply, object_pairs_hook=_pairs, parse_constant=_constant),
                      {*privacy.RP_JUDGE_CRITERIA, "reason"})
         scores = {name: row[name] for name in privacy.RP_JUDGE_CRITERIA}
         reason = text(row["reason"], 500)
@@ -237,29 +275,78 @@ def parse_judge(reply: str) -> JudgeVerdict | None:
     return None
 
 
-def generate(adapter: EngineAdapter, model: str, history: tuple[Message, ...], *, output_tokens: int,
-             sampling: Sampling | None = None, timings: CaseTimings | None = None) -> str | None:
-    request = GenerationRequest(model=model, messages=history, max_tokens=output_tokens, sampling=sampling)
+def _parse_judge_reply(reply: str) -> JudgeReply:
+    """Find complete JSON containers, then validate each standalone object strictly."""
+    found_json = False
+    verdict = None
+    for content in _FENCES.split(reply):
+        position = 0
+        while (opening := _JSON_START.search(content, position)) is not None:
+            start = opening.start()
+            position = start + 1
+            probe = content[start:start + _MAX_JUDGE_OBJECT_CHARS]
+            try:
+                value, end = _JUDGE_DECODER.raw_decode(probe)
+            except json.JSONDecodeError as error:
+                position = max(position, start + error.pos)
+                continue
+            except (ValueError, RecursionError):
+                continue
+            position = start + end
+            found_json = True
+            if isinstance(value, dict) and (parsed := _judge_object(probe[:end])) is not None:
+                verdict = parsed
+        if not found_json and len(content) <= _MAX_JUDGE_OBJECT_CHARS:
+            try:
+                _JUDGE_DECODER.decode(content)
+            except (ValueError, RecursionError):
+                pass
+            else:
+                found_json = True
+    error = None if verdict is not None else "schema" if found_json else "no_json"
+    return JudgeReply(verdict, error, reply)
+
+
+def parse_judge(reply: str) -> JudgeVerdict | None:
+    return _parse_judge_reply(reply).verdict
+
+
+def _generate_response(adapter: EngineAdapter, request: GenerationRequest) -> GenerationResponse | None:
     try:
         response = adapter.generate(request) if adapter.preflight(request).ok else None
     except Exception:
         return None
-    if response is None or not response.ok or response.tool_calls:
+    return response if response is not None and response.ok else None
+
+
+def generate(adapter: EngineAdapter, model: str, history: tuple[Message, ...], *, output_tokens: int,
+             sampling: Sampling | None = None, timings: CaseTimings | None = None) -> str | None:
+    request = GenerationRequest(model=model, messages=history, max_tokens=output_tokens, sampling=sampling)
+    response = _generate_response(adapter, request)
+    if response is None or response.tool_calls:
         return None
     if timings is not None:
         timings.add(response)
     return response.text
 
 
-def judge(adapter: EngineAdapter, model: str, history: tuple[Message, ...], reply: str) -> JudgeVerdict | None:
+def judge(adapter: EngineAdapter, model: str, history: tuple[Message, ...], reply: str, *, output_tokens: int) -> JudgeReply:
     data = json.dumps({"conversation": [{"role": turn.role, "content": turn.content} for turn in history], "reply": reply})
-    answer = generate(adapter, model, (Message("system", JUDGE_PROMPT), Message("user", data)),
-                      output_tokens=privacy.RP_JUDGE_MAX_TOKENS)
-    return parse_judge(answer) if answer is not None else None
+    request = GenerationRequest(model=model, messages=(Message("system", JUDGE_PROMPT), Message("user", data)),
+                                max_tokens=output_tokens)
+    response = _generate_response(adapter, request)
+    if response is None:
+        return JudgeReply(None, "no_json")
+    if response.finish_reason == FinishReason.LENGTH:
+        return JudgeReply(None, "truncated", response.text)
+    if response.tool_calls:
+        return JudgeReply(None, "schema", response.text)
+    return _parse_judge_reply(response.text)
 
 
 def run_rp(adapter: EngineAdapter, model: str, *, judge_adapter: EngineAdapter | None = None,
-           judge_model: str | None = None, cases_path: Path | None = None, private_cases: Path | None = None,
+           judge_model: str | None = None, judge_max_tokens: int = privacy.RP_JUDGE_MAX_TOKENS,
+           cases_path: Path | None = None, private_cases: Path | None = None,
            scratch_dir: Path | None = None, private_transcripts: Path | None = None, min_count: int = privacy.DEFAULT_MIN_COUNT,
            runs_directory: Path | None = None, test_size: str = "big", output_tokens: int = 1024,
            sampling: Sampling | None = None, artifacts: ArtifactDigests = ArtifactDigests(),
@@ -271,6 +358,8 @@ def run_rp(adapter: EngineAdapter, model: str, *, judge_adapter: EngineAdapter |
             or private_transcripts is not None and not private
             or not 1 <= output_tokens <= 65536 or min_count < 1 or test_size not in SIZES):
         raise CaseError("invalid RP run settings")
+    if type(judge_max_tokens) is not int or not 1 <= judge_max_tokens <= 65536:
+        raise CaseError("RP judge token budget must be between 1 and 65536")
     if private:
         for service in (adapter, judge_adapter):
             if not isinstance(service, OpenAIAdapter):
@@ -294,7 +383,8 @@ def run_rp(adapter: EngineAdapter, model: str, *, judge_adapter: EngineAdapter |
         replay = stack.enter_context(privacy.scratch_replay(privacy.scratch_path(scratch_dir))) if private else None
         journal = RunJournal(adapter, "rp", runs_directory=runs_directory, retry_of=retry_of, artifacts=artifacts,
                              output_tokens=output_tokens, source=source, min_count=min_count if private else None,
-                             profile=profile, sampling=sampling, test_size=test_size, judge_mode=judge_mode)
+                             profile=profile, sampling=sampling, test_size=test_size, judge_mode=judge_mode,
+                             judge_max_tokens=judge_max_tokens)
 
         def work() -> str | None:
             if replay is not None:
@@ -303,7 +393,8 @@ def run_rp(adapter: EngineAdapter, model: str, *, judge_adapter: EngineAdapter |
                 replay.flush()
             scores: list[dict[str, bool | None]] = []
             judgments: list[dict[str, int]] = []
-            generation_errors = judge_errors = attempted = 0
+            judge_errors = dict.fromkeys(privacy.RP_JUDGE_ERRORS, 0)
+            generation_errors = attempted = 0
             reason = None
             try:
                 for index, case in enumerate(cases, 1):
@@ -314,22 +405,25 @@ def run_rp(adapter: EngineAdapter, model: str, *, judge_adapter: EngineAdapter |
                         generation_errors += 1
                         continue
                     scores.append(evaluate(case, reply))
+                    judged = None
                     if judge_adapter is not None:
-                        verdict = judge(judge_adapter, judge_alias, history, reply)
-                        if verdict is None:
-                            judge_errors += 1
-                        else:
-                            judgments.append(verdict.scores)
+                        judged = judge(judge_adapter, judge_alias, history, reply, output_tokens=judge_max_tokens)
+                        if judged.error is not None:
+                            judge_errors[judged.error] += 1
+                        elif judged.verdict is not None:
+                            judgments.append(judged.verdict.scores)
                     if transcript_root is not None:
-                        write_transcript(transcript_root, journal.id, index,
-                                         {"case_id": case.id, "messages": [
-                                             {"role": item.role, "content": item.content} for item in history],
-                                          "reply": reply}, adapter, judge_adapter)
+                        record = {"case_id": case.id, "messages": [
+                            {"role": item.role, "content": item.content} for item in history], "reply": reply}
+                        if not private and judged is not None and judged.raw is not None:
+                            record["judge_reply"] = judged.raw
+                        write_transcript(transcript_root, journal.id, index, record, adapter, judge_adapter)
             except KeyboardInterrupt:
                 reason = "interrupted"
             except Exception:
                 reason = "runner_error"
-            if reason is None and (generation_errors or judge_errors):
+            judge_error_count = sum(judge_errors.values())
+            if reason is None and (generation_errors or judge_error_count):
                 reason = "incomplete_suite"
 
             evaluated = len(scores)
@@ -350,7 +444,9 @@ def run_rp(adapter: EngineAdapter, model: str, *, judge_adapter: EngineAdapter |
                         metrics[name + "_pass_rate"] = Metric(unit="fraction",
                                                                value=sum(applicable) / len(applicable), uncertainty=None)
                 if judge_adapter is not None:
-                    metrics["judge_error"] = Metric(unit="count", value=judge_errors, uncertainty=None)
+                    metrics["judge_error"] = Metric(unit="count", value=judge_error_count, uncertainty=None)
+                    metrics.update({f"judge_error_{error}": Metric(unit="count", value=count, uncertainty=None)
+                                    for error, count in judge_errors.items()})
                     metrics["judge_scored_count"] = Metric(unit="count", value=len(judgments), uncertainty=None)
                     if judgments and (not private or len(judgments) >= min_count):
                         for name in privacy.RP_JUDGE_CRITERIA:
@@ -363,7 +459,7 @@ def run_rp(adapter: EngineAdapter, model: str, *, judge_adapter: EngineAdapter |
             settings = ExperimentSettings(context_tokens=1, output_tokens=output_tokens, concurrency=1,
                                           key_cache_type=CacheType.F16, value_cache_type=CacheType.F16, mtp_enabled=False,
                                           engine_options=options)
-            result_reason = ("judge_error" if reason == "incomplete_suite" and judge_errors else reason)
+            result_reason = ("judge_error" if reason == "incomplete_suite" and judge_error_count else reason)
             journal.checkpoint(Result(schema_version=1, id=journal.id + "-aggregate", run_id=journal.id,
                                       case_group_id="rp-aggregate", settings=settings,
                                       status=ResultStatus.PARTIAL if reason else ResultStatus.COMPLETE,

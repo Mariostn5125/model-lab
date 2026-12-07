@@ -16,6 +16,7 @@ from modellab import privacy
 from modellab.benchmark import GENERATOR_VERSION, SpeedConfig, Tokenizer, prompt_cache_policy, run_speed_cell
 from modellab.domain import HardwareProfile, Result, ResultStatus
 from modellab.engines import EngineAdapter, LlamaCppAdapter
+from modellab.errors import UserError
 from modellab.engines.llama_cpp import LaunchCode
 from modellab.engines.openai import OpenAIAdapter
 
@@ -29,7 +30,7 @@ class ArtifactDigests:
     def __post_init__(self) -> None:
         for value in (self.model_sha256, self.quantization_sha256, self.tokenizer_sha256):
             if value is not None and privacy.digest(value) is None:
-                raise ValueError("artifact identities must be lowercase SHA-256 digests")
+                raise UserError("artifact identities must be lowercase SHA-256 digests")
 
 
 @dataclass(frozen=True)
@@ -124,6 +125,8 @@ def _engine_manifest(adapter: EngineAdapter) -> dict[str, object]:
         style = privacy.choice(adapter.engine_style, ("openai", "llamacpp"))
         engine.update(family="llama.cpp" if style == "llamacpp" else "openai_compatible",
                       socket_timeout_seconds=privacy.number(adapter._timeout))
+        if (label := privacy.choice(adapter.engine_label, privacy.ENGINE_LABELS)) is not None:
+            engine["label"] = label
     if not isinstance(adapter, LlamaCppAdapter):
         return engine
     settings = adapter.settings
@@ -221,11 +224,11 @@ class RunJournal:
                  artifacts: ArtifactDigests = ArtifactDigests(), profile: HardwareProfile | None = None,
                  suite_version: int = 1, wall_clock: Callable[[], int] = time_ns,
                  sampling: Sampling | None = None, test_size: str | None = None,
-                 judge_mode: str | None = None) -> None:
+                 judge_mode: str | None = None, judge_max_tokens: int = privacy.RP_JUDGE_MAX_TOKENS) -> None:
         if suite not in privacy.SUITES or (suite == "speed") != (speed is not None):
-            raise ValueError("invalid run suite")
+            raise UserError("invalid run suite")
         if type(suite_version) is not int or (suite_version != 1 and (suite != "tools" or suite_version != 2)):
-            raise ValueError("invalid run suite version")
+            raise UserError("invalid run suite version")
         self.adapter, self.suite, self.wall_clock = adapter, suite, wall_clock
         self.id = "run-" + uuid4().hex
         root = privacy.output_root(runs_directory)
@@ -247,13 +250,13 @@ class RunJournal:
                 settings["extra_engine_options_unrecorded"] = True
         if test_size is not None:
             if suite not in ("tools", "rp") or test_size not in ("small", "medium", "big"):
-                raise ValueError("invalid test set size")
+                raise UserError("invalid test set size")
             settings["test_size"] = test_size
         if judge_mode is not None:
             if suite != "rp" or judge_mode not in ("self_judged", "separate_judge"):
-                raise ValueError("invalid RP judge mode")
+                raise UserError("invalid RP judge mode")
             settings.update(judge_mode=judge_mode, rubric=privacy.RP_RUBRIC_VERSION,
-                            judge_temperature=0, judge_max_tokens=privacy.RP_JUDGE_MAX_TOKENS)
+                            judge_temperature=0, judge_max_tokens=judge_max_tokens)
         source = privacy.choice(source, ("synthetic_builtin", "synthetic_file", "private", "synthetic_generated"))
         engine = _engine_manifest(adapter)
         self.manifest: dict[str, object] = {
@@ -286,7 +289,7 @@ class RunJournal:
 
     def _retry_group(self, root: Path, attempt: str) -> str:
         if not _identity(attempt):
-            raise ValueError("invalid retry attempt")
+            raise UserError("invalid retry attempt")
         path = root / attempt / "manifest.json"
         try:
             with privacy.open_case(path) as handle:
@@ -294,14 +297,14 @@ class RunJournal:
             group = _identity(previous.get("run_group_id", previous.get("id")))
             comparable = ("suite", "source", "settings", "min_count", "profile_id",
                           "model_sha256", "quantization_sha256", "tokenizer_sha256", "hardware_budgets", "prompt_cache")
-            engine_keys = ("family", "version", "binary_sha256", "settings", "serve_settings", "fork_build",
+            engine_keys = ("family", "label", "version", "binary_sha256", "settings", "serve_settings", "fork_build",
                            "socket_timeout_seconds")
             if (previous.get("id") != attempt or group is None
                     or any(previous.get(key) != self.manifest.get(key) for key in comparable)
                     or any(previous["engine"].get(key) != self.manifest["engine"].get(key) for key in engine_keys)):
                 raise ValueError
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-            raise ValueError("retry requires a compatible attempt in the same results directory") from None
+            raise UserError("retry requires a compatible attempt in the same results directory") from None
         return group
 
     @property

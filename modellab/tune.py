@@ -308,6 +308,7 @@ def arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model-id", required=True)
     parser.add_argument("--set", dest="test_set", choices=library.SETS, required=True)
     parser.add_argument("--judge-model-id")
+    parser.add_argument("--judge-max-tokens", type=int, help=f"RP judge output budget (default: {privacy.RP_JUDGE_MAX_TOKENS}).")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--grid", type=Path, help="Workspace JSON file mapping settings to arrays.")
     source.add_argument("--param", action="append", default=[], metavar="NAME=VALUES")
@@ -339,8 +340,11 @@ def command(args: argparse.Namespace) -> int:
         library.slug(args.save_best)
         if args.save_best in entry.presets and not args.overwrite:
             raise TuneError("preset already exists; use --overwrite to replace it")
-    if args.judge_model_id is not None and suite != "rp":
-        raise TuneError("only RP sweeps accept a judge model")
+    if suite != "rp" and (args.judge_model_id is not None or args.judge_max_tokens is not None):
+        raise TuneError("only RP sweeps accept judge settings")
+    judge_max_tokens = args.judge_max_tokens if args.judge_max_tokens is not None else privacy.RP_JUDGE_MAX_TOKENS
+    if not 1 <= judge_max_tokens <= 65536:
+        raise TuneError("RP judge token budget must be between 1 and 65536")
     judge_entry = store.get(args.judge_model_id) if args.judge_model_id is not None else None
     path = store.selections(entry.id).get(args.test_set)
     private_cases = Path(path) if path is not None else None
@@ -356,7 +360,7 @@ def command(args: argparse.Namespace) -> int:
 
     def adapter_for(model: library.ModelEntry) -> OpenAIAdapter:
         key = os.environ.get(model.api_key_env, "") if model.api_key_env else ""
-        return OpenAIAdapter(model.base_url, key, timeout_seconds=args.timeout)
+        return OpenAIAdapter(model.base_url, key, timeout_seconds=args.timeout, engine_label=model.engine)
 
     with policy, ExitStack() as stack:
         if private_cases is not None and judge_entry is not None:
@@ -375,7 +379,7 @@ def command(args: argparse.Namespace) -> int:
             if suite == "rp":
                 run = rp.run_rp(adapter, entry.served_model_id, judge_adapter=judge,
                                 judge_model=judge_entry.served_model_id if judge_entry is not None else None,
-                                public_transcripts=False, **run_settings)
+                                judge_max_tokens=judge_max_tokens, public_transcripts=False, **run_settings)
             else:
                 run = run_suite(adapter, entry.served_model_id, "tools", private_base_url=entry.base_url, **run_settings)
             if run.reason_code == "interrupted":
@@ -393,6 +397,8 @@ def command(args: argparse.Namespace) -> int:
                "search": args.search, "seed": args.seed, "grid_size": grid.size, "planned_combos": len(indices),
                "repeats": args.repeats, "weights": asdict(weights), "judge_mode": judge_mode,
                "combinations": [asdict(row) for row in rows]}
+    if judge_mode is not None:
+        summary["judge_max_tokens"] = judge_max_tokens
 
     def publish() -> None:
         store.write_history(entry.id, run_id, summary)

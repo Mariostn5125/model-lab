@@ -209,6 +209,7 @@ def _configuration(manifest: dict[str, object]) -> dict[str, Scalar]:
     values: dict[str, Scalar] = {
         "engine_family": privacy.choice(engine.get("family"), ("llama.cpp", "ik_llama.cpp", "strata", "onecat_vllm",
                                                                "openai_compatible", "unknown")),
+        "engine_label": privacy.choice(engine.get("label"), privacy.ENGINE_LABELS),
         "engine_version": privacy.pattern(engine.get("version"), _VERSION),
         "engine_revision": privacy.pattern(engine.get("revision"), r"[a-f0-9]{7,40}"),
         "engine_binary_sha256": privacy.digest(engine.get("binary_sha256")) or privacy.digest(build.get("binary_sha256")),

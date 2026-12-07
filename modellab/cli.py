@@ -23,6 +23,7 @@ from modellab.report import ReportError, write_reports
 from modellab.runner import ArtifactDigests, RunJournal, _atomic_json
 from modellab.engines.openai import DEFAULT_CAPABILITIES
 from modellab.engines.openai import OpenAIAdapter
+from modellab.errors import UserError
 from modellab.suites import SuiteRun, coding, rp, run_suite, tools, writing
 from modellab.suites.schema import read_json_document
 from modellab.config import load_profile
@@ -339,7 +340,8 @@ def _speed(args: argparse.Namespace) -> int:
     managed = _managed_adapter(args, config, profile=profile)
     with (managed if managed is not None else SpeedEndpoint(
             args.base_url, args.api_key, capabilities=capabilities, seed=config.seed,
-            timeout_seconds=args.timeout, max_request_bytes=8 * 1024 * 1024, engine_style=args.engine_style)) as adapter:
+            timeout_seconds=args.timeout, max_request_bytes=8 * 1024 * 1024, engine_style=args.engine_style,
+            engine_label=args.engine_label)) as adapter:
         run = run_speed(adapter, managed.model_id if managed is not None else args.model, config,
                         tokenizer=adapter.tokenize, runs_directory=args.runs_dir, artifacts=artifacts,
                         retry_of=args.retry_of, profile=profile)
@@ -391,6 +393,7 @@ def _suite_arguments(parser: argparse.ArgumentParser, suite: str) -> None:
         parser.add_argument("--judge-model", help="Judge runtime model alias.")
         parser.add_argument("--judge-base-url", help="Explicit OpenAI-compatible judge endpoint.")
         parser.add_argument("--judge-api-key", help="Explicit judge endpoint credential.")
+        parser.add_argument("--judge-max-tokens", type=_bytes, help=f"RP judge output budget (default: {privacy.RP_JUDGE_MAX_TOKENS}).")
         parser.add_argument("--private-transcripts", type=Path, help="Opt in to private transcripts outside the checkout.")
         parser.add_argument("--size", choices=rp.SIZES, help="Select a cumulative RP case size. Defaults to big.")
     parser.epilog = ("Public RP transcripts are stored separately from aggregates." if suite == "rp"
@@ -471,7 +474,7 @@ def _task_result(journal: _TaskJournal, args: argparse.Namespace,
 def _writing_services(args: argparse.Namespace, adapter: EngineAdapter, model: str,
                       stack: ExitStack) -> tuple[dict[str, object], dict[str, object]]:
     if not 0 <= args.seed <= 2**32 - 1:
-        raise ValueError("invalid writing seed")
+        raise UserError("invalid writing seed")
     config: dict[str, object] = {"seed": args.seed}
     experiment: dict[str, object] = {
         "seed": args.seed, "rubric": writing.RUBRIC_VERSION, "judge_template": writing.TEMPLATE_VERSION,
@@ -484,7 +487,7 @@ def _writing_services(args: argparse.Namespace, adapter: EngineAdapter, model: s
         digest = getattr(args, role + "_sha256")
         if ((key is not None and endpoint is None) or (alias is not None and not alias.strip())
                 or (digest is not None and privacy.digest(digest) is None)):
-            raise ValueError("invalid writing service settings")
+            raise UserError("invalid writing service settings")
         if endpoint is not None and args.private_cases is not None:
             privacy.local_endpoint(endpoint)
         client = (stack.enter_context(OpenAIAdapter(endpoint, key or "", timeout_seconds=args.timeout))
@@ -499,7 +502,7 @@ def _writing_services(args: argparse.Namespace, adapter: EngineAdapter, model: s
 def _extended_suite(args: argparse.Namespace, adapter: EngineAdapter, model: str, *,
                     artifacts: ArtifactDigests, profile: HardwareProfile | None) -> SuiteRun:
     if not 1 <= args.output_tokens <= 65536 or args.min_count < 1:
-        raise ValueError("invalid suite settings")
+        raise UserError("invalid suite settings")
     private = args.private_cases is not None
     builtin = privacy.WORKSPACE / "suites" / "data" / f"{args.suite}.json"
     path = privacy.case_path(args.private_cases or args.cases or builtin, private=private)
@@ -539,11 +542,12 @@ def _rp_suite(args: argparse.Namespace, adapter: EngineAdapter, model: str, *, a
               profile: HardwareProfile | None, test_size: str) -> SuiteRun:
     endpoint = args.judge_base_url
     if (args.judge_api_key is not None and endpoint is None) or (args.judge_model is not None and not args.judge_model.strip()):
-        raise ValueError("invalid RP judge settings")
+        raise UserError("invalid RP judge settings")
+    judge_max_tokens = args.judge_max_tokens if args.judge_max_tokens is not None else privacy.RP_JUDGE_MAX_TOKENS
     with ExitStack() as stack:
         judge = (stack.enter_context(OpenAIAdapter(endpoint, args.judge_api_key or "", timeout_seconds=args.timeout))
                  if endpoint is not None else adapter if args.judge_model is not None else None)
-        return rp.run_rp(adapter, model, judge_adapter=judge, judge_model=args.judge_model,
+        return rp.run_rp(adapter, model, judge_adapter=judge, judge_model=args.judge_model, judge_max_tokens=judge_max_tokens,
                          cases_path=args.cases, private_cases=args.private_cases, scratch_dir=args.scratch_dir,
                          private_transcripts=args.private_transcripts, min_count=args.min_count, test_size=test_size,
                          runs_directory=args.runs_dir, output_tokens=args.output_tokens, sampling=args.sampling,
@@ -553,21 +557,22 @@ def _rp_suite(args: argparse.Namespace, adapter: EngineAdapter, model: str, *, a
 def _execute_suite(args: argparse.Namespace, *, test_size: str | None = None, public_transcripts: bool = False) -> SuiteRun:
     private = args.private_cases is not None
     if private != (args.scratch_dir is not None):
-        raise ValueError("private cases and scratch directory must be supplied together")
+        raise UserError("private cases and scratch directory must be supplied together")
     if args.private_endpoint_network and not private:
-        raise ValueError("private endpoint networks require private cases")
+        raise UserError("private endpoint networks require private cases")
     policy = (private_endpoint_policy(args.base_url, args.private_endpoint_network, managed=args.engine != "openai")
               if private else nullcontext())
     with policy:
         if private and args.suite == "rp":
             if args.engine != "openai":
-                raise ValueError("private RP requires explicit candidate and judge endpoints")
+                raise UserError("private RP requires explicit candidate and judge endpoints")
             privacy.local_endpoint(args.judge_base_url)
         artifacts = _artifacts(args)
         profile = load_profile(args.profile) if args.profile is not None else None
         managed = _managed_adapter(args, profile=profile)
         key = "" if private and args.api_key is None else args.api_key
-        with (managed if managed is not None else OpenAIAdapter(args.base_url, key, timeout_seconds=args.timeout)) as adapter:
+        with (managed if managed is not None else OpenAIAdapter(
+                args.base_url, key, timeout_seconds=args.timeout, engine_label=args.engine_label)) as adapter:
             model = managed.model_id if managed is not None else args.model
             if args.suite in ("coding", "writing"):
                 run = _extended_suite(args, adapter, model, artifacts=artifacts, profile=profile)
@@ -631,24 +636,24 @@ def _managed_adapter(args: argparse.Namespace, config: SpeedConfig | None = None
                      profile: HardwareProfile | None = None) -> LlamaCppAdapter | None:
     fork = args.engine in ("strata", "onecat_vllm")
     if not fork and any(value is not None for value in (args.fork_config, args.nvidia_smi)):
-        raise ValueError("fork options require a V100 fork engine")
+        raise UserError("fork options require a V100 fork engine")
     if args.engine != "onecat_vllm" and any(value is not None for value in (
             args.gpu_memory_utilization, args.tensor_parallel_size, args.kv_cache_dtype, args.tool_call_parser)):
-        raise ValueError("serve options require onecat_vllm")
+        raise UserError("serve options require onecat_vllm")
     if args.engine == "openai":
         if (any(value is not None for value in (args.binary, args.server_context, args.n_gpu_layers, args.tensor_split,
                                                args.kv_type, args.kv_value_type, args.flash_attn))
                 or args.expert_offload != "none" or args.speculative_tokens != 4
                 or args.ready_timeout != 120 or args.probe_timeout != 5):
-            raise ValueError("managed options require a managed engine")
+            raise UserError("managed options require a managed engine")
         return None
     if args.binary is None or args.base_url is not None or args.api_key not in (None, ""):
-        raise ValueError("managed engines require binary and local model paths, without endpoint credentials")
+        raise UserError("managed engines require binary and local model paths, without endpoint credentials")
     needed = max((value + config.output_tokens for value in config.contexts
                   if value + config.output_tokens <= config.model_context_limit), default=1) if config else args.output_tokens
     context = args.server_context if args.server_context is not None else needed if config else max(4096, needed)
     if context < needed:
-        raise ValueError("server context must cover requested input and output")
+        raise UserError("server context must cover requested input and output")
     settings = ServerSettings(context_size=context, n_gpu_layers=args.n_gpu_layers, tensor_split=tuple(args.tensor_split or ()),
                               expert_offload=args.expert_offload, key_cache_type=args.kv_type,
                               value_cache_type=args.kv_value_type, flash_attention=args.flash_attn,
@@ -656,7 +661,7 @@ def _managed_adapter(args: argparse.Namespace, config: SpeedConfig | None = None
     extras = {}
     if fork:
         if args.fork_config is None:
-            raise ValueError("V100 forks require pinned fork configuration")
+            raise UserError("V100 forks require pinned fork configuration")
         extras = {"fork_config": load_fork_config(args.fork_config), "nvidia_smi": args.nvidia_smi or "nvidia-smi",
                   "profile": profile}
     if args.engine == "onecat_vllm":
@@ -714,9 +719,10 @@ def _tests(args: argparse.Namespace) -> int:
             information["cases"] = [case.id for case in cases]
         print(json.dumps(information, sort_keys=True, indent=2))
         return 0
-    if args.size is not None or (suite != "rp" and any((args.judge_model_id, args.judge_model, args.judge_base_url,
-                                                         args.judge_api_key, args.private_transcripts))):
-        raise ValueError("unsupported test set options")
+    if args.size is not None or (suite != "rp" and any(option is not None for option in (
+            args.judge_model_id, args.judge_model, args.judge_base_url, args.judge_api_key,
+            args.judge_max_tokens, args.private_transcripts))):
+        raise UserError("unsupported test set options")
     args.suite = suite
     if private_path is not None and args.private_cases is None and args.cases is None:
         args.private_cases = Path(private_path)
@@ -786,9 +792,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         except KeyboardInterrupt:
             print("Run interrupted.")
             return 3
-        except ServerError as error:
-            parser.error(str(error))
-        except library.LibraryPathError as error:
+        except (ServerError, UserError) as error:
             parser.error(str(error))
         except (OSError, ValueError):
             parser.error("invalid run settings, cases or unavailable results directory; no private data logged")
@@ -818,7 +822,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             report = _fit(args)
         except (OSError, ValidationError) as error:
             parser.error(str(error))
-        except library.LibraryPathError as error:
+        except UserError as error:
             parser.error(str(error))
         except ValueError:
             parser.error("invalid fit model, preset or settings")
@@ -830,7 +834,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "tune":
         try:
             return tune.command(args)
-        except (library.LibraryPathError, tune.TuneError) as error:
+        except (UserError, tune.TuneError) as error:
             parser.error(str(error))
         except KeyboardInterrupt:
             print("Operation interrupted.")
@@ -843,9 +847,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         except KeyboardInterrupt:
             print("Operation interrupted.")
             return 3
-        except library.LibraryPathError as error:
+        except (ServerError, UserError) as error:
             parser.error(str(error))
-        except (OSError, ValueError, RecursionError, ServerError):
+        except Exception:
             parser.error("invalid library path, record, or command settings")
     try:
         reports, rows = write_reports(args.runs_dir, run_id=args.run, csv_path=args.csv, out_directory=args.out)

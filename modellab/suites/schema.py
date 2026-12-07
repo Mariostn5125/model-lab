@@ -10,9 +10,10 @@ import math
 from pathlib import Path
 
 from modellab.privacy import open_case
+from modellab.errors import UserError
 
 
-class CaseError(ValueError):
+class CaseError(UserError):
     """Invalid suite input, with a sanitized diagnostic."""
 
 

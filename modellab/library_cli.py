@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 from modellab import library
+from modellab.errors import UserError
 from modellab.sampling import SAMPLERS, Sampling, engine_options, sampler_values
 
 
@@ -33,7 +34,7 @@ def _extra(items: list[str]) -> dict:
     for item in items:
         key, separator, raw = item.partition("=")
         if not separator or key in entries:
-            raise ValueError("expected unique engine option key=value pairs")
+            raise UserError("expected unique engine option key=value pairs")
         try:
             value = json.loads(raw)
         except (ValueError, RecursionError):
@@ -46,7 +47,7 @@ def _select_entry(args: argparse.Namespace) -> library.ModelEntry | None:
     if args.model_id is not None:
         return library.Library(getattr(args, "library", None)).get(args.model_id)
     if args.preset is not None:
-        raise ValueError("a preset requires a model ID")
+        raise UserError("a preset requires a model ID")
     return None
 
 
@@ -55,7 +56,11 @@ def resolve_run(args: argparse.Namespace) -> None:
     selected = entry.sampling(args.preset) if entry is not None else Sampling()
     if args.engine is None:
         args.engine = entry.engine if entry is not None else "openai"
+    args.engine_label = None
     if entry is not None:
+        if args.binary is None:
+            args.engine_label = entry.engine if args.engine == "openai" else args.engine
+            args.engine = "openai"
         if args.model is None:
             args.model = entry.gguf[0] if args.engine != "openai" and entry.gguf else entry.served_model_id
         if args.engine == "openai":
@@ -67,10 +72,10 @@ def resolve_run(args: argparse.Namespace) -> None:
         elif args.server_context is None and args.suite != "speed":
             args.server_context = entry.context_limit
     if not args.model:
-        raise ValueError("provide --model or --model-id")
+        raise UserError("provide --model or --model-id")
     if args.suite == "speed" and args.model_context_limit is None:
         if entry is None:
-            raise ValueError("speed requires a model context limit")
+            raise UserError("speed requires a model context limit")
         args.model_context_limit = entry.context_limit
     settings = {**selected.settings, **{name: value for name in SAMPLERS[:-1]
                                        if (value := getattr(args, name)) is not None}}
@@ -103,14 +108,14 @@ def resolve_fit(args: argparse.Namespace) -> None:
     if args.storage_shard is None:
         args.storage_shard = []
     if not args.gguf or type(args.context) is not int or not 0 <= args.context <= 2**63 - 1:
-        raise ValueError("fit requires GGUF inputs and a valid context")
+        raise UserError("fit requires GGUF inputs and a valid context")
     for name, default in (("kv_type", "f16"), ("kv_value_type", None), ("concurrency", 1), ("mtp", "off")):
         if getattr(args, name) is None:
             setattr(args, name, extra.get(name, default))
     if (args.kv_type not in ("f16", "q8_0", "q4_0") or args.kv_value_type not in (None, "f16", "q8_0", "q4_0")
             or type(args.concurrency) is not int or not 1 <= args.concurrency <= 2**63 - 1
             or args.mtp not in ("off", "on")):
-        raise ValueError("invalid fit preset settings")
+        raise UserError("invalid fit preset settings")
 
 
 _MODEL_KEYS = {"display_name", "base_url", "served_model_id", "engine", "context_limit",

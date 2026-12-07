@@ -29,6 +29,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from modellab.errors import UserError
 from modellab.engines.base import (
     Capabilities, EngineAdapter, ErrorCode, Feature, FinishReason, GenerationRequest,
     GenerationResponse, PreflightResult, Support, Timings, TokenCounts, ToolCall,
@@ -284,7 +285,7 @@ class OpenAIAdapter(EngineAdapter):
     def __init__(self, base_url: str | None = None, api_key: str | None = None, *,
                  capabilities: Capabilities = DEFAULT_CAPABILITIES, timeout_seconds: float = 30.0,
                  max_response_bytes: int = 8 * 1024 * 1024, max_event_bytes: int = 1024 * 1024,
-                 max_request_bytes: int = 1024 * 1024, engine_style: str = "openai") -> None:
+                 max_request_bytes: int = 1024 * 1024, engine_style: str = "openai", engine_label: str | None = None) -> None:
         base_url = base_url if base_url is not None else os.environ.get("MODELLAB_OPENAI_BASE_URL")
         api_key = api_key if api_key is not None else os.environ.get("MODELLAB_OPENAI_API_KEY", "")
         try:
@@ -301,29 +302,30 @@ class OpenAIAdapter(EngineAdapter):
             self._base_url = urlunsplit((parts.scheme, parts.netloc, path, "", ""))
             base_url.encode("ascii")  # urllib requires an ASCII/percent-encoded URL.
         except (ValueError, TypeError, UnicodeError):
-            raise ValueError("a valid HTTP(S) base URL without credentials, query or fragment is required") from None
+            raise UserError("a valid HTTP(S) base URL without credentials, query or fragment is required") from None
         if not isinstance(api_key, str) or any(ord(char) < 32 or ord(char) > 126 for char in api_key):
-            raise ValueError("invalid runtime API key format")
+            raise UserError("invalid runtime API key format")
         if type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= 86400:
-            raise ValueError("timeout_seconds must be finite and positive, at most one day")
+            raise UserError("timeout_seconds must be finite and positive, at most one day")
         for value in (max_response_bytes, max_event_bytes, max_request_bytes):
             if type(value) is not int or not 1 <= value <= 64 * 1024 * 1024:
-                raise ValueError("byte limits must be positive integers at most 64 MiB")
+                raise UserError("byte limits must be positive integers at most 64 MiB")
         if not isinstance(capabilities, Capabilities):
-            raise ValueError("capabilities must be a Capabilities record")
+            raise UserError("capabilities must be a Capabilities record")
         if capabilities.mtp_control != Support.UNSUPPORTED or capabilities.cache_type_control != Support.UNSUPPORTED:
-            raise ValueError("the generic endpoint adapter cannot declare MTP or cache control support")
+            raise UserError("the generic endpoint adapter cannot declare MTP or cache control support")
         if engine_style not in ("openai", "llamacpp"):
-            raise ValueError("unsupported endpoint engine style")
+            raise UserError("unsupported endpoint engine style")
         if (engine_style != "llamacpp"
                 and getattr(capabilities, "disable_prompt_cache", Support.UNSUPPORTED) == Support.SUPPORTED):
-            raise ValueError("disabling prompt cache requires the llamacpp engine style")
+            raise UserError("disabling prompt cache requires the llamacpp engine style")
         self._api_key = api_key
         self._capabilities = EndpointCapabilities(
             **{item.name: getattr(capabilities, item.name) for item in fields(Capabilities)},
             disable_prompt_cache=Support.SUPPORTED if engine_style == "llamacpp" else Support.UNSUPPORTED,
         )
         self.engine_style = engine_style
+        self.engine_label = engine_label
         self._timeout = timeout_seconds
         self._max_response = max_response_bytes
         self._max_event = max_event_bytes

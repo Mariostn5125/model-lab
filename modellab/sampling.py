@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 import math
 import re
+from modellab.errors import UserError
 
 
 Scalar = str | int | float
@@ -25,14 +26,14 @@ def _bounded(value: object, low: float, high: float, *, integer: bool = False) -
 
 def engine_options(value: object) -> dict[str, Scalar]:
     if not isinstance(value, dict) or len(value) > 64:
-        raise ValueError("invalid extra engine options")
+        raise UserError("invalid extra engine options")
     for key, item in value.items():
         if (not isinstance(key, str) or re.fullmatch(r"[a-z][a-z0-9_]{0,63}", key) is None
                 or key in _RESERVED or any(part in key for part in ("secret", "password", "credential", "api_key"))
                 or not (isinstance(item, str) and len(item) <= 1024
                         or type(item) is int and abs(item) <= 2**63 - 1
                         or type(item) is float and math.isfinite(item))):
-            raise ValueError("invalid extra engine option")
+            raise UserError("invalid extra engine option")
     return dict(value)
 
 
@@ -42,7 +43,7 @@ def sampler_values(value: Mapping[str, object]) -> dict[str, int | float]:
               "presence_penalty": (-2, 2), "frequency_penalty": (-2, 2)}
     if any(key not in bounds or not _bounded(item, *bounds[key], integer=key in ("top_k", "max_tokens"))
            or key == "repeat_penalty" and item == 0 for key, item in value.items()):
-        raise ValueError("invalid sampler setting")
+        raise UserError("invalid sampler setting")
     return dict(value)
 
 

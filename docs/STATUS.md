@@ -611,7 +611,7 @@
 - Public transcripts are stored separately from neutral run aggregates. Private
   RP requires explicit permitted endpoints for both candidate and judge.
   Private aggregates retain the minimum-count boundary and transcripts require
-  an explicit external directory. Judge rationales remain transient.
+  an explicit external directory. Private judge rationales remain transient.
   `./check.sh` passed with 320 tests passing and 46 environment-dependent skips.
 
 - B2 adds `tune` for capped sampler grids and seeded random subsets over saved
@@ -621,6 +621,16 @@
   per-model history, keeps completed combinations on interruption, and can save
   a winning preset with explicit overwrite protection. `./check.sh` passed
   with 329 tests passing and 47 environment-dependent skips.
+
+- RP smoke-run follow-up accepts first replies attributed through narration and
+  pronouns. The judge defaults to 2,048 output tokens and accepts
+  `--judge-max-tokens`. It selects the last complete verdict that matches the
+  rubric schema and reports `truncated`, `no_json`, and `schema` counts. Raw
+  judge content is retained only in public transcripts, with credential
+  redaction. Registered endpoints use remote transport when no binary is
+  supplied and retain the engine label. The CLI shows safe validation messages,
+  and Git ignores generated `results/run-*/` directories. `./check.sh` passed
+  with 334 tests passing and 47 environment-dependent skips.
 
 ## Next
 
